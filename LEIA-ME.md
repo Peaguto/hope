@@ -38,6 +38,21 @@ a voz do Windows; o microfone só funciona no celular.
 - **Ajustes**: chave e modelo, seu nome e a personalidade da Hope, **o que a Hope sabe de você**
   (ver, corrigir, ensinar, apagar), captura de gastos, backup (exportar/importar JSON, sem a chave).
 
+### Pop-up por cima dos apps (como o Gemini)
+O "Ei Hope" e o botão de assistente do Android abrem um painel embaixo, por cima do app em que
+você está, sem sair dele (`HopeOverlay.java`). Ele escuta na hora, mostra o que você fala, responde
+em voz e por escrito; tem campo para digitar, **Conversa contínua** (vira uma pílula pequena que
+escuta, responde e volta a escutar, com legenda **CC** liga/desliga) e **Abrir a Hope** (ou arraste
+o painel para cima). Tocar fora, arrastar para baixo, "tchau" ou voltar fecham.
+A IA, a memória e as ferramentas do pop-up são as mesmas do app: rodam no serviço Python
+`servico_cerebro.py`, que só aceita conexões do próprio celular com senha e desliga após 10 min parado.
+Precisa de "Sobrepor a outros apps"; sem ela, o "Ei Hope" abre o app como antes.
+
+### Voz neural (Supertonic 3, estilo 5)
+Voz natural que roda no celular, sem internet e sem API (`HopeTts.java`, via sherpa-onnx). O modelo
+(122 MB) é baixado uma vez, sozinho no Wi-Fi ou pelo botão em Ajustes › Voz da Hope; enquanto isso
+a Hope usa a voz do celular. Os 10 estilos ficam na escolha de voz (1 a 5 femininos).
+
 ### Modo conversa contínua (como o Gemini Live)
 Botão 🎧 no chat, "Conversar por voz" no assistente rápido, e é o que o "Ei Hope", o botão de
 assistente do Android, a barra "Fale com a Hope" e o Ctrl+Espaço abrem (dá para trocar pelo

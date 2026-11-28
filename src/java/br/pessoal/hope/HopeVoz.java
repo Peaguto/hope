@@ -49,6 +49,13 @@ public class HopeVoz {
         }
     }
 
+    /** Troca quem recebe os eventos de voz (o pop-up usa enquanto está aberto). Devolve o anterior. */
+    public static Ouvinte trocarOuvinte(Context c, Ouvinte o) {
+        Ouvinte anterior = ouvinte;
+        iniciar(c, o);
+        return anterior;
+    }
+
     public static void iniciar(Context c, Ouvinte o) {
         ctx = c.getApplicationContext();
         ouvinte = o;
@@ -164,7 +171,7 @@ public class HopeVoz {
             HopeTts.falar(texto, sid, velocidade, 6, HopeVoz::emitir);
             return;
         }
-        main.post(() ->
+        main.post(() -> {
             if (tts == null || !ttsPronto) {
                 falaPendente = new String[]{texto, voz, String.valueOf(velocidade), String.valueOf(tom)};
                 return;

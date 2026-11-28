@@ -51,6 +51,7 @@ public class HopeWakeService extends Service {
     public static final String DESLIGAR = "br.pessoal.hope.DESLIGAR";
     public static final String PAUSAR = "br.pessoal.hope.PAUSAR";
     public static final String RETOMAR = "br.pessoal.hope.RETOMAR";
+    public static final String POPUP = "br.pessoal.hope.POPUP";
     static final String PREFS = "hope_wake";
     static final int ID = 1717;
     static final String URL_MODELO_PT = "https://raw.githubusercontent.com/Picovoice/porcupine/"
@@ -76,6 +77,13 @@ public class HopeWakeService extends Service {
         prefs(ctx).edit().putString("chave", chave == null ? "" : chave.trim()).putString("frase", frase)
                 .putFloat("sens", sensibilidade).putBoolean("ativo", true).apply();
         Intent i = new Intent(ctx, HopeWakeService.class).setAction(LIGAR);
+        if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
+        else ctx.startService(i);
+    }
+
+    /** Abre o pop-up da Hope por cima do app atual (também funciona com o "Ei Hope" desligado). */
+    public static void abrirPopup(Context ctx) {
+        Intent i = new Intent(ctx, HopeWakeService.class).setAction(POPUP);
         if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
         else ctx.startService(i);
     }
@@ -140,7 +148,12 @@ public class HopeWakeService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String acao = intent != null && intent.getAction() != null ? intent.getAction() : LIGAR;
         entrarEmPrimeiroPlano();
+        if (POPUP.equals(acao)) {
+            mostrarPopup();
+            return prefs(this).getBoolean("ativo", false) ? START_STICKY : START_NOT_STICKY;
+        }
         if (DESLIGAR.equals(acao) || !prefs(this).getBoolean("ativo", false)) {
+            if (HopeOverlay.aberto() && !DESLIGAR.equals(acao)) return START_NOT_STICKY;
             parar();
             status("desligado", "");
             stopForeground(true);
@@ -182,6 +195,7 @@ public class HopeWakeService extends Service {
         switch (estado) {
             case "ouvindo": texto = "Diga \"" + frase + "\" a qualquer momento"; break;
             case "pausado": texto = "Pausado enquanto você fala com a Hope"; break;
+            case "conversando": texto = "Conversando com você"; break;
             case "erro": texto = msg; break;
             default: texto = "Preparando... " + (msg == null ? "" : msg);
         }
@@ -320,6 +334,7 @@ public class HopeWakeService extends Service {
 
     // ------------------------------------------------------------ ouvir / pausar
     private void retomar() {
+        if (HopeOverlay.aberto()) return;
         if ("porcupine".equals(motor) && porcupine != null) {
             try {
                 porcupine.start();
@@ -453,6 +468,10 @@ public class HopeWakeService extends Service {
 
     /** Ouviu "Ei Hope": libera o microfone e abre a Hope por cima, já ouvindo. */
     private void ouviu() {
+        if (podeSobrepor(this)) {
+            mostrarPopup();
+            return;
+        }
         pausar();
         main.removeCallbacks(retomarSozinho);
         main.postDelayed(retomarSozinho, 90_000);
@@ -465,6 +484,25 @@ public class HopeWakeService extends Service {
             startActivity(i);
         } catch (Throwable e) {
             Avisos.notificar(this, "Ei Hope", "Toque aqui para falar com a Hope");
+        }
+    }
+
+    private void mostrarPopup() {
+        pausar();
+        main.removeCallbacks(retomarSozinho);
+        if (!prefs(this).getBoolean("ativo", false)) status("conversando", "");
+        HopeOverlay.mostrar(this, this::aoFecharPopup);
+    }
+
+    /** Pop-up fechou: volta a escutar o "Ei Hope" (ou desliga o serviço se ele estiver desligado). */
+    private void aoFecharPopup() {
+        if (prefs(this).getBoolean("ativo", false)) {
+            if (motor.isEmpty()) preparar();
+            else retomar();
+        } else {
+            status("desligado", "");
+            stopForeground(true);
+            stopSelf();
         }
     }
 

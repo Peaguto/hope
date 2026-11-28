@@ -102,6 +102,18 @@ def config():
     return (nome, float(db.cfg("voz_vel", "1.0") or 1.0), float(db.cfg("voz_tom", "1.0") or 1.0))
 
 
+def sincronizar_nativo():
+    """Passa voz, velocidade, tom e seu nome para o pop-up nativo (que roda sem o app aberto)."""
+    if not ANDROID:
+        return
+    try:
+        nome, vel, tom = config()
+        autoclass("br.pessoal.hope.HopeOverlay").config(PythonActivity.mActivity, nome or "", float(vel), float(tom),
+                                                        db.cfg("nome_usuario", ""))
+    except Exception as e:
+        print("[voz] não sincronizei com o pop-up:", e)
+
+
 def eh_neural(nome=None):
     nome = config()[0] if nome is None else nome
     return bool(nome) and nome.startswith("supertonic:")

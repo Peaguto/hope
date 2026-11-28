@@ -26,6 +26,7 @@ class TelaAjustes(Tela):
         self.corpo.add_widget(self.sv)
 
     def atualizar(self):
+        voz.sincronizar_nativo()  # qualquer mudança aqui (voz, nome) vale também para o pop-up
         c = self.caixa
         c.clear_widgets()
 
@@ -109,7 +110,9 @@ class TelaAjustes(Tela):
                                      "pri" if v == atual else "card2", alt=36, tam=12) for v, n in opcoes], altura=36))
         k.add_widget(btn(em("🔊") + "  Ouvir um exemplo", self.exemplo_voz, alt=40, tam=13))
         modo = db.cfg("ei_hope_modo", "conversa")
-        k.add_widget(texto("O \"Ei Hope\", o botão de assistente e o Ctrl+Espaço abrem", 12, "sub"))
+        k.add_widget(texto("Com o app aberto, a barra \"Fale com a Hope\" e o Ctrl+Espaço abrem "
+                           "(fora do app, o \"Ei Hope\" abre o pop-up por cima, com botão de conversa contínua)",
+                           12, "sub"))
         k.add_widget(linha(btn("Conversa contínua", lambda: (db.set_cfg("ei_hope_modo", "conversa"), self.atualizar()),
                                "pri" if modo == "conversa" else "card2", alt=38, tam=12),
                            btn("Pop-up rápido", lambda: (db.set_cfg("ei_hope_modo", "rapido"), self.atualizar()),

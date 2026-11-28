@@ -17,15 +17,24 @@ ANDROID = platform == "android"
 
 if ANDROID:
     from jnius import autoclass, cast  # noqa: F401
-    from android import activity as _activity  # type: ignore
 
     PythonActivity = autoclass("org.kivy.android.PythonActivity")
     Intent = autoclass("android.content.Intent")
     Uri = autoclass("android.net.Uri")
     Context = autoclass("android.content.Context")
+    # dentro do serviço em segundo plano (cérebro do pop-up) não existe a tela da Hope
+    EM_SERVICO = PythonActivity.mActivity is None
+    _activity = None
+    if not EM_SERVICO:
+        try:
+            from android import activity as _activity  # type: ignore
+        except Exception:
+            _activity = None
 
     def _ctx():
-        return PythonActivity.mActivity
+        if PythonActivity.mActivity is not None:
+            return PythonActivity.mActivity
+        return autoclass("org.kivy.android.PythonService").mService
 
     def _start(intent):
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -339,7 +348,8 @@ if ANDROID:
         from kivy.clock import Clock
         Clock.schedule_once(lambda dt: _cb_voz(texto))
 
-    _activity.bind(on_activity_result=_resultado)
+    if _activity is not None:
+        _activity.bind(on_activity_result=_resultado)
 
 
 # ---------------------------------------------------------------- fase 2: serviços nativos

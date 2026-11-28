@@ -12,6 +12,13 @@ public class AssistActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        if (HopeWakeService.podeSobrepor(this)) {
+            // pop-up por cima do app atual, sem abrir a Hope inteira
+            HopeWakeService.abrirPopup(this);
+            finish();
+            overridePendingTransition(0, 0);
+            return;
+        }
         Intent i = new Intent(this, org.kivy.android.PythonActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP
                 | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);

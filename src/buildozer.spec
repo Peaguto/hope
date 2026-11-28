@@ -5,14 +5,14 @@ package.domain = br.pessoal
 source.dir = .
 source.include_exts = py,png,ttf,txt,json
 source.exclude_dirs = __pycache__,bin,.buildozer,java,libs
-version = 0.5.0
+version = 0.6.0
 requirements = python3,kivy==2.3.1,filetype,pyjnius,android,certifi
 presplash.color = #0F1115
 orientation = portrait
 fullscreen = 0
 
 # serviço Python acordado pelo leitor de notificações (anota o gasto na hora)
-services = Captura:servico_captura.py
+services = Captura:servico_captura.py,Cerebro:servico_cerebro.py
 
 # INTERNET: IA da NVIDIA e Picovoice · RECORD_AUDIO: voz e "Ei Hope" · SET_ALARM: despertador/timer
 # QUERY_ALL_PACKAGES: achar apps pelo nome · SYSTEM_ALERT_WINDOW: abrir a Hope por cima de outros apps

@@ -111,6 +111,7 @@ class HopeApp(App):
         acoes.pedir_permissoes()
         import voz
         voz.iniciar()  # prepara a voz cedo (no Android o TTS demora um pouco para ficar pronto)
+        voz.sincronizar_nativo()  # o pop-up nativo usa a mesma voz
         if voz.eh_neural():
             voz.neural_preparar(so_wifi=True)  # carrega a voz neural; baixa só no Wi-Fi
         self.sincronizar_captura()
