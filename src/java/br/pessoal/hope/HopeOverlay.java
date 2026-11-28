@@ -129,7 +129,24 @@ public class HopeOverlay {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, 0, PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.BOTTOM;
         montarPopup();
-        wm.addView(raiz, lp);
+        try {
+            wm.addView(raiz, lp);
+        } catch (Throwable e) {
+            // sem permissão de sobrepor (ou o Android recusou): abre a Hope normal, como antes
+            HopeVoz.trocarOuvinte(ctx, ouvinteAnterior);
+            atual = null;
+            ativo = false;
+            Intent i = new Intent(ctx, org.kivy.android.PythonActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            i.putExtra("hope_ouvir", true);
+            i.putExtra("hope_origem", "ei_hope");
+            try {
+                ctx.startActivity(i);
+            } catch (Throwable ignored) {
+            }
+            if (aoFechar != null) aoFechar.run();
+            return;
+        }
         raiz.setTranslationY(dp(300));
         raiz.animate().translationY(0).setDuration(220).start();
         ouvir();
