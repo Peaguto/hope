@@ -1,0 +1,313 @@
+import os
+from datetime import datetime
+
+from kivy.app import App
+from kivy.clock import Clock
+from kivy.metrics import dp
+
+import acoes
+import captura
+import db
+import ia
+from telas.base import Item, Tela
+from ui import C, Campo, Card, Janela, aviso, btn, confirmar, dinheiro, em, formulario, linha, lista_rolavel, texto
+
+TIPOS_MEM = ["pessoal", "rotina", "pessoas", "trabalho", "saude", "financas", "preferencia", "objetivo", "geral"]
+
+
+class TelaAjustes(Tela):
+    titulo = "Ajustes"
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.acao_topo(em("✖"), lambda: self.app.ir("inicio"))
+        self.sv, self.caixa = lista_rolavel(12)
+        self.corpo.add_widget(self.sv)
+
+    def atualizar(self):
+        c = self.caixa
+        c.clear_widgets()
+
+        # IA
+        k = Card(padding=dp(16))
+        k.add_widget(texto(em("🧠") + "  Inteligência (NVIDIA)", 17, negrito=True))
+        k.add_widget(texto("Chave da API (começa com nvapi-). Fica só neste aparelho e não vai no backup.", 12, "sub"))
+        self.c_chave = Campo(text=ia.chave(), password=True, hint_text="nvapi-...")
+        k.add_widget(self.c_chave)
+        k.add_widget(texto("Modelo", 12, "sub"))
+        self.c_modelo = Campo(text=ia.modelo())
+        k.add_widget(self.c_modelo)
+        self.l_teste = texto("", 13, "sub")
+        k.add_widget(linha(btn("Escolher modelo", self.escolher_modelo, alt=40, tam=13),
+                           btn("Testar", self.testar, alt=40, tam=13), btn("Salvar", self.salvar_ia, "pri", alt=40, tam=13),
+                           altura=40))
+        k.add_widget(self.l_teste)
+        c.add_widget(k)
+
+        # você e a Hope
+        k = Card(padding=dp(16))
+        k.add_widget(texto(em("💜") + "  Você e a Hope", 17, negrito=True))
+        k.add_widget(texto("Como a Hope te chama", 12, "sub"))
+        nome = Campo(text=db.cfg("nome_usuario", ""), hint_text="Seu nome ou apelido")
+        k.add_widget(nome)
+        k.add_widget(texto("Personalidade da Hope", 12, "sub"))
+        pers = Campo(text=db.cfg("personalidade", ""), multiline=True,
+                     hint_text="Ex.: carinhosa e direta, me chama na responsa, usa humor, sem formalidade")
+        k.add_widget(pers)
+        k.add_widget(btn("Salvar", lambda: (db.set_cfg("nome_usuario", nome.text.strip()),
+                                            db.set_cfg("personalidade", pers.text.strip()), aviso("Salvo")), "pri"))
+        c.add_widget(k)
+
+        # memória
+        mem = db.memorias()
+        k = Card(padding=dp(16))
+        k.add_widget(texto(em("📚") + f"  O que a Hope sabe de você ({len(mem)})", 17, negrito=True))
+        k.add_widget(texto("Ela aprende sozinha conversando. Aqui você corrige, acrescenta ou apaga.", 12, "sub"))
+        for m in mem:
+            k.add_widget(Item(m["fato"], m["tipo"], cor=C["card2"], altura=56, ao_tocar=lambda m=m: self.editar_mem(m)))
+        k.add_widget(btn("+ ensinar algo", lambda: self.editar_mem(None)))
+        if mem:
+            k.add_widget(btn("Apagar toda a memória", lambda: confirmar(
+                "A Hope vai esquecer tudo que aprendeu sobre você. Continuar?",
+                lambda: ([db.esquecer(x["id"]) for x in db.memorias()], self.atualizar()), "Esquecer tudo", True),
+                [0, 0, 0, 0], color=C["vermelho"], alt=34, tam=13))
+        c.add_widget(k)
+
+        # voz e aparelho
+        k = Card(padding=dp(16))
+        k.add_widget(texto(em("🎙️") + "  Voz e celular", 17, negrito=True))
+        falar = db.cfg("falar", "1") == "1"
+        k.add_widget(btn((em("✔") + "  " if falar else "") + "Hope responde em voz alta",
+                         lambda: (db.set_cfg("falar", "0" if falar else "1"), self.atualizar()),
+                         "pri" if falar else "card2"))
+        c.add_widget(k)
+
+        # Ei Hope
+        k = Card(padding=dp(16))
+        k.add_widget(texto(em("👂") + "  \"Ei Hope\"", 17, negrito=True))
+        estado, msg = acoes.ei_hope_estado()
+        rot = {"ouvindo": "[color=#35C98A]ouvindo[/color]", "pausado": "pausado", "preparando": "preparando...",
+               "erro": "[color=#FF5D6C]com problema[/color]", "desligado": "desligado",
+               "pc": "no PC é o atalho Ctrl+Espaço"}.get(estado, estado)
+        k.add_widget(linha(texto(f"Estado: {rot}", 14), btn(em("🔄"), self.atualizar, larg=44, alt=32), altura=32))
+        if msg and estado != "pc":
+            k.add_widget(texto(msg, 12, "vermelho" if estado == "erro" else "sub"))
+        k.add_widget(texto("A palavra é reconhecida no próprio celular pelo Porcupine (o áudio não sai do aparelho). "
+                           "Crie uma conta grátis em console.picovoice.ai e cole a AccessKey abaixo; a Hope treina a "
+                           "frase sozinha na 1ª vez (precisa de internet).", 12, "sub"))
+        k.add_widget(texto("AccessKey do Picovoice", 12, "sub"))
+        c_pico = Campo(text=db.cfg("picovoice_key", ""), password=True, hint_text="cole aqui")
+        k.add_widget(c_pico)
+        k.add_widget(texto("Frase de ativação (escreva como se fala; ex.: ei hope, ei rôupi)", 12, "sub"))
+        c_frase = Campo(text=db.cfg("ei_hope_frase", "ei hope"))
+        k.add_widget(c_frase)
+        sens_atual = db.cfg("ei_hope_sens", "0.6")
+        nomes_sens = {"0.4": "Menos alarmes falsos", "0.6": "Equilibrado", "0.8": "Ouve mais fácil"}
+        k.add_widget(texto("Sensibilidade", 12, "sub"))
+        k.add_widget(linha(*[btn(n, lambda v=v: (db.set_cfg("ei_hope_sens", v), self.atualizar()),
+                                 "pri" if v == sens_atual else "card2", alt=38, tam=12)
+                             for v, n in nomes_sens.items()], altura=38))
+        ligado = db.cfg("ei_hope", "0") == "1"
+
+        def alterna():
+            db.set_cfg("picovoice_key", c_pico.text.strip())
+            db.set_cfg("ei_hope_frase", c_frase.text.strip().lower() or "ei hope")
+            if ligado:
+                db.set_cfg("ei_hope", "0")
+                acoes.ei_hope_desligar()
+            else:
+                if not c_pico.text.strip():
+                    aviso("Cole a AccessKey do Picovoice primeiro.", 3)
+                    return
+                db.set_cfg("ei_hope", "1")
+                r = acoes.ei_hope_ligar(c_pico.text.strip(), db.cfg("ei_hope_frase"), float(sens_atual))
+                aviso(r.get("feito") or r.get("erro", ""), 4)
+            Clock.schedule_once(lambda dt: self.atualizar(), 1.5)
+        k.add_widget(btn("Desligar o Ei Hope" if ligado else "Salvar e ligar o Ei Hope", alterna,
+                         "card2" if ligado else "pri"))
+        c.add_widget(k)
+
+        # permissões do Android
+        k = Card(padding=dp(16))
+        k.add_widget(texto(em("🔐") + "  Permissões do celular", 17, negrito=True))
+        if not acoes.ANDROID:
+            k.add_widget(texto("Aparecem aqui quando a Hope estiver instalada no celular.", 12, "sub"))
+        itens = [
+            ("Acesso a notificações", "para anotar gastos do cartão e Pix sozinha",
+             acoes.notificacoes_liberadas(), acoes.abrir_acesso_notificacoes),
+            ("Sobrepor a outros apps", "para aparecer por cima quando você diz \"Ei Hope\"",
+             acoes.pode_sobrepor(), acoes.pedir_sobreposicao),
+            ("Sem economia de bateria", "para o Android não desligar o \"Ei Hope\"",
+             acoes.bateria_liberada(), acoes.pedir_bateria),
+            ("Assistente padrão", "escolha a Hope em \"App assistente digital\" (segurar home/ligar)",
+             None, acoes.abrir_assistente_padrao),
+        ]
+        for nome, por_que, ok, abrir in itens:
+            marca = em("✔") if ok else (em("✖") if ok is False else em("👉"))
+            cor = "#35C98A" if ok else ("#FF5D6C" if ok is False else "#A79BFF")
+            k.add_widget(Item(f"[color={cor}]{marca}[/color]  {nome}", por_que, cor=C["card2"], altura=58,
+                              direita="" if ok else "abrir", cor_direita="pri2", ao_tocar=abrir))
+        if acoes.ANDROID:
+            k.add_widget(texto("Depois de liberar, volte aqui e toque em " + em("🔄") + " para conferir.", 12, "sub"))
+        c.add_widget(k)
+
+        # captura automática de gastos
+        k = Card(padding=dp(16))
+        k.add_widget(texto(em("💳") + "  Captura automática de gastos", 17, negrito=True))
+        k.add_widget(texto("A Hope lê os avisos da Carteira do Google e do seu banco (compra no cartão, Pix enviado e "
+                           "recebido) e anota sozinha. A leitura é feita no aparelho; nada vai para a IA. Só os apps "
+                           "de banco e a Carteira são lidos (precisa de \"Acesso a notificações\").", 12, "sub"))
+        ativa = captura.ativa()
+        auto = captura.modo() == "auto"
+        avisar = db.cfg("captura_avisar", "1") == "1"
+        k.add_widget(btn((em("✔") + "  " if ativa else "") + "Capturar gastos das notificações",
+                         lambda: (db.set_cfg("captura_ativa", "0" if ativa else "1"), self.atualizar()),
+                         "pri" if ativa else "card2"))
+        k.add_widget(linha(btn("Anotar direto", lambda: (db.set_cfg("captura_modo", "auto"), self.atualizar()),
+                               "pri" if auto else "card2", alt=40, tam=13),
+                           btn("Pedir confirmação", lambda: (db.set_cfg("captura_modo", "confirmar"), self.atualizar()),
+                               "card2" if auto else "pri", alt=40, tam=13), altura=40))
+        k.add_widget(btn((em("✔") + "  " if avisar else "") + "Me avisar a cada lançamento anotado",
+                         lambda: (db.set_cfg("captura_avisar", "0" if avisar else "1"), self.atualizar()),
+                         "pri" if avisar else "card2", alt=40, tam=13))
+        k.add_widget(btn("Testar com uma notificação", self.testar_captura))
+        recentes = captura.recentes(8)
+        if recentes:
+            k.add_widget(texto("Últimas capturas (toque para desfazer)", 12, "sub"))
+            for c_ in recentes:
+                sinal = "+" if c_["tipo"] == "entrada" else "-"
+                k.add_widget(Item(c_["descricao"], f"{c_['categoria']} · {c_['status']} · {c_['quando'][11:16]}",
+                                  direita=f"{sinal} {dinheiro(c_['valor'])}", cor=C["card2"], altura=54,
+                                  cor_direita="verde" if c_["tipo"] == "entrada" else "texto",
+                                  ao_tocar=lambda c_=c_: confirmar(
+                                      "Desfazer esta captura? O lançamento sai do financeiro.",
+                                      lambda: (captura.ignorar(c_["id"]), self.atualizar()), "Desfazer", True)
+                                  if c_["status"] != "ignorado" else None))
+        c.add_widget(k)
+
+        # dados
+        k = Card(padding=dp(16))
+        k.add_widget(texto(em("💾") + "  Seus dados", 17, negrito=True))
+        k.add_widget(texto("Tudo fica salvo só neste aparelho. Faça backup de vez em quando.", 12, "sub"))
+        k.add_widget(linha(btn("Exportar backup", self.exportar), btn("Importar", self.importar)))
+        k.add_widget(btn("Limpar conversa da Hope", lambda: confirmar("Limpar a conversa?", lambda: (db.limpar_chat(),
+                                                                                                    aviso("Conversa limpa")))))
+        c.add_widget(k)
+        c.add_widget(texto("Hope 0.1 · dados em " + App.get_running_app().user_data_dir, 11, "fraco", alinh="center"))
+
+    # ---------------------------------------------------------- IA
+    def salvar_ia(self):
+        db.set_cfg("api_key", self.c_chave.text.strip())
+        db.set_cfg("modelo", self.c_modelo.text.strip() or ia.MODELO_PADRAO)
+        aviso("Salvo")
+
+    def testar(self):
+        self.salvar_ia()
+        self.l_teste.text = "Testando..."
+
+        def fim(r, e):
+            Clock.schedule_once(lambda dt: setattr(self.l_teste, "text",
+                                                   f"[color=#FF5D6C]{e}[/color]" if e else f"[color=#35C98A]Funcionou![/color] {r}"))
+        ia.pedir("Responda só: 'Oi! Tô pronta.'", fim)
+
+    def escolher_modelo(self):
+        self.salvar_ia()
+        j = Janela("Modelos disponíveis")
+        l = texto("Buscando a lista na NVIDIA...", 14, "sub")
+        j.card.add_widget(l)
+        j.open()
+
+        def fim():
+            try:
+                ms = ia.listar_modelos()
+            except ia.ErroIA as e:
+                Clock.schedule_once(lambda dt: setattr(l, "text", str(e)))
+                return
+
+            def ui(dt):
+                j.dismiss()
+                bons = [m for m in ms if any(x in m for x in ("instruct", "chat", "nemotron", "qwen", "deepseek", "kimi",
+                                                                "gpt-oss", "mistral", "llama"))
+                        and not any(x in m for x in ("embed", "rerank", "guard", "vision", "vl", "reward", "parse"))]
+
+                def salvar(v):
+                    db.set_cfg("modelo", v["modelo"])
+                    self.atualizar()
+                formulario("Escolher modelo", [{"nome": "modelo", "rotulo": f"{len(bons)} modelos de conversa",
+                                                "tipo": "escolha", "opcoes": bons or ms, "valor": ia.modelo()}], salvar)
+            Clock.schedule_once(ui)
+        import threading
+        threading.Thread(target=fim, daemon=True).start()
+
+    def testar_captura(self):
+        nomes = {v: k for k, v in captura.APPS.items()}
+        exemplos = {"Carteira do Google": ("Padaria Pão Quente", "R$ 18,50 com Nubank Mastercard •••• 4821"),
+                    "Nubank": ("Transferência enviada", "Você enviou um Pix de R$ 50,00 para Maria Souza.")}
+
+        def salvar(v):
+            r = captura.receber(nomes.get(v["app"], ""), v["titulo"], v["texto"])
+            if not r:
+                return ("Não reconheci isso como compra ou Pix (ou já tinha registrado esse aviso agora há pouco)."
+                        if captura.ativa() else "A captura está desligada.")
+            aviso(f"{'Anotado' if r['status'] == 'registrado' else 'Esperando confirmação'}: {r['descricao']} · "
+                  f"{dinheiro(r['valor'])} · {r['categoria']}", 4)
+            self.atualizar()
+        ex = exemplos["Carteira do Google"]
+        formulario("Simular notificação", [
+            {"nome": "app", "rotulo": "App que mandou", "tipo": "escolha",
+             "opcoes": sorted(set(captura.APPS.values())), "valor": "Carteira do Google"},
+            {"nome": "titulo", "rotulo": "Título do aviso", "valor": ex[0]},
+            {"nome": "texto", "rotulo": "Texto do aviso", "tipo": "longo", "valor": ex[1]},
+        ], salvar)
+
+    # ---------------------------------------------------------- memória
+    def editar_mem(self, m):
+        m = m or {}
+
+        def salvar(v):
+            if not v["fato"]:
+                return "Escreva o fato."
+            if m.get("id"):
+                db.editar_memoria(m["id"], v["fato"])
+            else:
+                db.lembrar(v["fato"], v["tipo"])
+            self.atualizar()
+
+        def apagar():
+            db.esquecer(m["id"])
+            self.atualizar()
+        formulario("Memória", [
+            {"nome": "fato", "rotulo": "O que a Hope deve saber", "tipo": "longo", "valor": m.get("fato", ""),
+             "dica": "Ex.: trabalho de casa às segundas e sextas"},
+            {"nome": "tipo", "rotulo": "Tipo", "tipo": "escolha", "opcoes": TIPOS_MEM, "valor": m.get("tipo", "geral")},
+        ], salvar, apagar if m.get("id") else None)
+
+    # ---------------------------------------------------------- backup
+    def _pasta_backup(self):
+        if acoes.ANDROID:
+            from android.storage import primary_external_storage_path  # type: ignore
+            p = os.path.join(primary_external_storage_path(), "Download")
+        else:
+            p = os.path.join(os.path.expanduser("~"), "Documents")
+        return p if os.path.isdir(p) else App.get_running_app().user_data_dir
+
+    def exportar(self):
+        try:
+            nome = os.path.join(self._pasta_backup(), f"hope_backup_{datetime.now():%Y%m%d_%H%M}.json")
+            db.exportar(nome)
+            aviso(f"Backup salvo em {nome}", 4)
+        except Exception as e:
+            aviso(f"Não consegui salvar: {e}", 4)
+
+    def importar(self):
+        pasta = self._pasta_backup()
+        arqs = sorted([f for f in os.listdir(pasta) if f.startswith("hope_backup_") and f.endswith(".json")], reverse=True)
+        if not arqs:
+            aviso(f"Nenhum hope_backup_*.json em {pasta}", 4)
+            return
+
+        def salvar(v):
+            confirmar("Importar substitui todos os dados atuais por esse backup. Continuar?",
+                      lambda: (db.importar(os.path.join(pasta, v["arq"])), aviso("Backup importado"),
+                               App.get_running_app().atualizar_telas()), "Importar", True)
+        formulario("Importar backup", [{"nome": "arq", "rotulo": "Arquivo", "tipo": "escolha", "opcoes": arqs}], salvar)

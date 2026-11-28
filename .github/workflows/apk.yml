@@ -1,0 +1,58 @@
+# Gera o APK da Hope (Kivy + Buildozer) a cada push na main ou pelo botão "Run workflow".
+# O APK fica em Actions › (execução) › Artifacts › hope-apk.
+name: APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Dependências do sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git zip unzip autoconf automake libtool libltdl-dev pkg-config \
+            zlib1g-dev libncurses-dev cmake libffi-dev libssl-dev build-essential ccache
+
+      - name: Buildozer
+        run: pip install "buildozer==1.5.0" "cython==3.0.11" setuptools
+
+      - name: Cache do Android SDK/NDK e do python-for-android
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            src/.buildozer
+          key: buildozer-${{ hashFiles('src/buildozer.spec') }}
+          restore-keys: buildozer-
+
+      # sempre a mesma assinatura: sem isso cada build tem chave nova e o Android não instala por cima
+      - name: Assinatura fixa
+        run: |
+          mkdir -p ~/.android
+          cp assinatura/debug.keystore ~/.android/debug.keystore
+
+      - name: Compilar o APK
+        working-directory: src
+        run: yes | buildozer android debug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hope-apk
+          path: src/bin/*.apk
+          retention-days: 30

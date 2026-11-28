@@ -1,0 +1,35 @@
+
+            <!-- Este arquivo entra cru dentro da <activity> principal (buildozer: android.manifest.intent_filters).
+                 Ele fecha a atividade principal, declara os serviços nativos da Hope e abre a
+                 AssistActivity, que o próprio modelo do python-for-android fecha em seguida. -->
+        </activity>
+
+        <!-- leitor de notificações: gastos no cartão (Carteira do Google) e Pix dos bancos -->
+        <service android:name="br.pessoal.hope.HopeNotificationListener"
+                 android:label="Hope: anotar gastos"
+                 android:exported="true"
+                 android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- "Ei Hope": escuta a palavra de ativação -->
+        <service android:name="br.pessoal.hope.HopeWakeService"
+                 android:exported="false"
+                 android:foregroundServiceType="microphone" />
+
+        <!-- assistente padrão do Android (segurar home/ligar) -->
+        <activity android:name="br.pessoal.hope.AssistActivity"
+                  android:exported="true"
+                  android:excludeFromRecents="true"
+                  android:noHistory="true"
+                  android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>

@@ -1,0 +1,41 @@
+[app]
+title = Hope
+package.name = hope
+package.domain = br.pessoal
+source.dir = .
+source.include_exts = py,png,ttf,txt,json
+source.exclude_dirs = __pycache__,bin,.buildozer,java
+version = 0.2.0
+requirements = python3,kivy==2.3.1,pyjnius,android,certifi
+presplash.color = #0F1115
+orientation = portrait
+fullscreen = 0
+
+# serviço Python acordado pelo leitor de notificações (anota o gasto na hora)
+services = Captura:servico_captura.py
+
+# INTERNET: IA da NVIDIA e Picovoice · RECORD_AUDIO: voz e "Ei Hope" · SET_ALARM: despertador/timer
+# QUERY_ALL_PACKAGES: achar apps pelo nome · SYSTEM_ALERT_WINDOW: abrir a Hope por cima de outros apps
+# FOREGROUND_SERVICE(_MICROPHONE): "Ei Hope" ouvindo com o app fechado
+android.permissions = INTERNET,ACCESS_NETWORK_STATE,RECORD_AUDIO,com.android.alarm.permission.SET_ALARM,QUERY_ALL_PACKAGES,POST_NOTIFICATIONS,FOREGROUND_SERVICE,FOREGROUND_SERVICE_MICROPHONE,SYSTEM_ALERT_WINDOW,WAKE_LOCK,REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,WRITE_EXTERNAL_STORAGE,VIBRATE
+
+# código nativo (leitor de notificações, Ei Hope, assistente padrão)
+android.add_src = java
+android.gradle_dependencies = ai.picovoice:porcupine-android:4.0.2
+android.manifest.intent_filters = manifesto_extra.xml
+# uma única tela: o "Ei Hope" traz a Hope existente para frente em vez de abrir outra
+android.manifest.launch_mode = singleTask
+
+android.api = 33
+android.minapi = 24
+android.archs = arm64-v8a, armeabi-v7a
+android.accept_sdk_license = True
+android.allow_backup = False
+p4a.branch = v2024.01.21
+android.ndk = 25b
+android.release_artifact = apk
+android.debug_artifact = apk
+
+[buildozer]
+log_level = 2
+warn_on_root = 0

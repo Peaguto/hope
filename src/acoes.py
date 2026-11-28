@@ -1,0 +1,486 @@
+"""Ações no aparelho: despertador, timer, abrir apps, ligar, mensagem, lanterna, voz.
+
+No Android usa as APIs do sistema via pyjnius. No PC cada ação é simulada (devolve o que
+faria), para dar para testar a conversa com a Hope sem o celular. Falar em voz alta
+funciona no Windows também (voz do sistema).
+"""
+import re
+import subprocess
+import sys
+import threading
+import urllib.parse
+import webbrowser
+
+from kivy.utils import platform
+
+ANDROID = platform == "android"
+
+if ANDROID:
+    from jnius import autoclass, cast  # noqa: F401
+    from android import activity as _activity  # type: ignore
+
+    PythonActivity = autoclass("org.kivy.android.PythonActivity")
+    Intent = autoclass("android.content.Intent")
+    Uri = autoclass("android.net.Uri")
+    Context = autoclass("android.content.Context")
+
+    def _ctx():
+        return PythonActivity.mActivity
+
+    def _start(intent):
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        _ctx().startActivity(intent)
+
+
+def _sim(txt):
+    return {"ok": True, "simulado": True, "feito": f"[PC, simulado] {txt}"}
+
+
+def _ok(txt):
+    return {"ok": True, "feito": txt}
+
+
+def _erro(e):
+    return {"ok": False, "erro": str(e)}
+
+
+# ---------------------------------------------------------------- relógio
+def despertador(hora, minuto, rotulo="Hope"):
+    if not ANDROID:
+        return _sim(f"despertador às {int(hora):02d}:{int(minuto):02d} ({rotulo})")
+    try:
+        AlarmClock = autoclass("android.provider.AlarmClock")
+        i = Intent(AlarmClock.ACTION_SET_ALARM)
+        i.putExtra(AlarmClock.EXTRA_HOUR, int(hora))
+        i.putExtra(AlarmClock.EXTRA_MINUTES, int(minuto))
+        i.putExtra(AlarmClock.EXTRA_MESSAGE, str(rotulo))
+        i.putExtra(AlarmClock.EXTRA_SKIP_UI, True)
+        _start(i)
+        return _ok(f"despertador às {int(hora):02d}:{int(minuto):02d}")
+    except Exception as e:
+        return _erro(e)
+
+
+def timer(segundos, rotulo="Hope"):
+    if not ANDROID:
+        return _sim(f"timer de {int(segundos)} s ({rotulo})")
+    try:
+        AlarmClock = autoclass("android.provider.AlarmClock")
+        i = Intent(AlarmClock.ACTION_SET_TIMER)
+        i.putExtra(AlarmClock.EXTRA_LENGTH, int(segundos))
+        i.putExtra(AlarmClock.EXTRA_MESSAGE, str(rotulo))
+        i.putExtra(AlarmClock.EXTRA_SKIP_UI, True)
+        _start(i)
+        return _ok(f"timer de {int(segundos)} s")
+    except Exception as e:
+        return _erro(e)
+
+
+# ---------------------------------------------------------------- apps
+def _apps_instalados():
+    pm = _ctx().getPackageManager()
+    i = Intent(Intent.ACTION_MAIN, None)
+    i.addCategory(Intent.CATEGORY_LAUNCHER)
+    lista = pm.queryIntentActivities(i, 0)
+    apps = {}
+    for k in range(lista.size()):
+        ri = lista.get(k)
+        apps[str(ri.loadLabel(pm))] = ri.activityInfo.packageName
+    return apps
+
+
+def _norm(s):
+    import unicodedata
+    s = unicodedata.normalize("NFKD", s.lower())
+    return "".join(c for c in s if c.isalnum())
+
+
+def abrir_app(nome):
+    if not ANDROID:
+        return _sim(f"abrir o app '{nome}'")
+    try:
+        apps = _apps_instalados()
+        alvo = _norm(nome)
+        pacote = next((p for n, p in apps.items() if _norm(n) == alvo), None) or \
+            next((p for n, p in apps.items() if alvo in _norm(n) or _norm(n) in alvo), None)
+        if not pacote:
+            return {"ok": False, "erro": f"não achei o app '{nome}'",
+                    "alguns_apps": sorted(apps)[:60]}
+        i = _ctx().getPackageManager().getLaunchIntentForPackage(pacote)
+        _start(i)
+        return _ok(f"abri {nome}")
+    except Exception as e:
+        return _erro(e)
+
+
+def listar_apps():
+    if not ANDROID:
+        return {"ok": True, "simulado": True, "apps": ["WhatsApp", "Instagram", "YouTube", "Spotify", "Chrome"]}
+    try:
+        return {"ok": True, "apps": sorted(_apps_instalados())}
+    except Exception as e:
+        return _erro(e)
+
+
+# ---------------------------------------------------------------- links, mapa, busca
+def abrir_link(url):
+    if not re.match(r"^[a-z]+:", url):
+        url = "https://" + url
+    if not ANDROID:
+        webbrowser.open(url)
+        return _ok(f"abri {url} no navegador do PC")
+    try:
+        _start(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        return _ok(f"abri {url}")
+    except Exception as e:
+        return _erro(e)
+
+
+def pesquisar_web(consulta):
+    return abrir_link("https://www.google.com/search?q=" + urllib.parse.quote(consulta))
+
+
+def abrir_mapa(lugar, navegar=False):
+    q = urllib.parse.quote(lugar)
+    if not ANDROID:
+        return abrir_link(f"https://www.google.com/maps/search/?api=1&query={q}")
+    url = f"google.navigation:q={q}" if navegar else f"geo:0,0?q={q}"
+    try:
+        _start(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        return _ok(("navegação até " if navegar else "mapa de ") + lugar)
+    except Exception as e:
+        return _erro(e)
+
+
+# ---------------------------------------------------------------- telefone e mensagens
+def _so_digitos(n):
+    return re.sub(r"[^\d+]", "", str(n))
+
+
+def ligar(numero):
+    n = _so_digitos(numero)
+    if not ANDROID:
+        return _sim(f"abrir o discador com {n}")
+    try:
+        _start(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + n)))
+        return _ok(f"discador aberto com {n} (é só tocar em ligar)")
+    except Exception as e:
+        return _erro(e)
+
+
+def mensagem(numero, texto, app="whatsapp"):
+    n = _so_digitos(numero)
+    if app.lower().startswith("w"):
+        n2 = n.lstrip("+")
+        if len(n2) <= 11:  # número brasileiro sem DDI
+            n2 = "55" + n2
+        url = f"https://wa.me/{n2}?text={urllib.parse.quote(texto)}"
+        if not ANDROID:
+            return _sim(f"abrir o WhatsApp para {n2} com o texto: {texto}")
+        return abrir_link(url)
+    if not ANDROID:
+        return _sim(f"abrir SMS para {n}: {texto}")
+    try:
+        i = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + n))
+        i.putExtra("sms_body", texto)
+        _start(i)
+        return _ok("SMS pronto para enviar")
+    except Exception as e:
+        return _erro(e)
+
+
+def compartilhar(texto):
+    if not ANDROID:
+        return _sim(f"compartilhar: {texto[:80]}")
+    try:
+        i = Intent(Intent.ACTION_SEND)
+        i.setType("text/plain")
+        i.putExtra(Intent.EXTRA_TEXT, texto)
+        _start(Intent.createChooser(i, "Compartilhar"))
+        return _ok("menu de compartilhar aberto")
+    except Exception as e:
+        return _erro(e)
+
+
+# ---------------------------------------------------------------- aparelho
+def lanterna(ligar_=True):
+    if not ANDROID:
+        return _sim("lanterna " + ("ligada" if ligar_ else "desligada"))
+    try:
+        cm = _ctx().getSystemService(Context.CAMERA_SERVICE)
+        cam = cm.getCameraIdList()[0]
+        cm.setTorchMode(cam, bool(ligar_))
+        return _ok("lanterna " + ("ligada" if ligar_ else "desligada"))
+    except Exception as e:
+        return _erro(e)
+
+
+def volume(nivel):
+    """nivel de 0 a 100 (música/mídia)."""
+    if not ANDROID:
+        return _sim(f"volume da mídia em {int(nivel)}%")
+    try:
+        AudioManager = autoclass("android.media.AudioManager")
+        am = _ctx().getSystemService(Context.AUDIO_SERVICE)
+        mx = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, round(mx * max(0, min(100, nivel)) / 100), 0)
+        return _ok(f"volume em {int(nivel)}%")
+    except Exception as e:
+        return _erro(e)
+
+
+def bateria():
+    if not ANDROID:
+        return {"ok": True, "simulado": True, "nivel": 100, "carregando": True}
+    try:
+        BatteryManager = autoclass("android.os.BatteryManager")
+        bm = _ctx().getSystemService(Context.BATTERY_SERVICE)
+        return {"ok": True, "nivel": bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
+                "carregando": bool(bm.isCharging())}
+    except Exception as e:
+        return _erro(e)
+
+
+def abrir_config(qual="geral"):
+    alvos = {"wifi": "android.settings.WIFI_SETTINGS", "bluetooth": "android.settings.BLUETOOTH_SETTINGS",
+             "tela": "android.settings.DISPLAY_SETTINGS", "som": "android.settings.SOUND_SETTINGS",
+             "bateria": "android.intent.action.POWER_USAGE_SUMMARY", "geral": "android.settings.SETTINGS",
+             "assistente": "android.settings.VOICE_INPUT_SETTINGS"}
+    acao = alvos.get(qual, alvos["geral"])
+    if not ANDROID:
+        return _sim(f"abrir as configurações de {qual}")
+    try:
+        _start(Intent(acao))
+        return _ok(f"configurações de {qual} abertas")
+    except Exception as e:
+        return _erro(e)
+
+
+# ---------------------------------------------------------------- voz
+_tts = None
+
+
+def falar(texto):
+    """Lê o texto em voz alta (Android: TextToSpeech; Windows: voz do sistema)."""
+    texto = re.sub(r"[*_#`>\[\]]", "", texto)[:1500]
+    if ANDROID:
+        global _tts
+        try:
+            if _tts is None:
+                TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+                Locale = autoclass("java.util.Locale")
+                _tts = TextToSpeech(_ctx(), None)
+                _tts.setLanguage(Locale("pt", "BR"))
+            _tts.speak(texto, 0, None, "hope")
+        except Exception:
+            pass
+        return
+    if sys.platform.startswith("win"):
+        seguro = texto.replace("'", "''").replace("\n", " ")
+        cmd = ("Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+               "foreach($v in $s.GetInstalledVoices()){if($v.VoiceInfo.Culture.Name -eq 'pt-BR'){"
+               "$s.SelectVoice($v.VoiceInfo.Name)}}; $s.Rate=1; $s.Speak('" + seguro + "')")
+        threading.Thread(target=lambda: subprocess.run(
+            ["powershell", "-NoProfile", "-Command", cmd],
+            creationflags=0x08000000), daemon=True).start()
+
+
+def parar_fala():
+    if ANDROID and _tts is not None:
+        try:
+            _tts.stop()
+        except Exception:
+            pass
+
+
+_cb_voz = None
+
+
+def ouvir(callback):
+    """Abre o reconhecimento de voz do Android e chama callback(texto). No PC devolve None."""
+    if not ANDROID:
+        callback(None)
+        return
+    global _cb_voz
+    ei_hope_pausar()  # o microfone é um só: o "Ei Hope" solta enquanto a Hope escuta
+
+    def depois(texto):
+        ei_hope_retomar()
+        callback(texto)
+    _cb_voz = depois
+    RecognizerIntent = autoclass("android.speech.RecognizerIntent")
+    i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+    i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+    i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+    i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Fala, tô ouvindo")
+    _ctx().startActivityForResult(i, 7301)
+
+
+if ANDROID:
+    def _resultado(req, res, dados):
+        if req != 7301 or _cb_voz is None:
+            return
+        texto = None
+        if res == -1 and dados is not None:
+            RecognizerIntent = autoclass("android.speech.RecognizerIntent")
+            lst = dados.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            if lst and lst.size():
+                texto = str(lst.get(0))
+        from kivy.clock import Clock
+        Clock.schedule_once(lambda dt: _cb_voz(texto))
+
+    _activity.bind(on_activity_result=_resultado)
+
+
+# ---------------------------------------------------------------- fase 2: serviços nativos
+def pasta_dados(app):
+    """Pasta dos dados: no Android, a mesma getFilesDir() que o leitor nativo e o serviço usam."""
+    if ANDROID:
+        return _ctx().getFilesDir().getAbsolutePath()
+    return app.user_data_dir
+
+
+def _wake():
+    return autoclass("br.pessoal.hope.HopeWakeService")
+
+
+def ei_hope_ligar(chave, frase="ei hope", sensibilidade=0.6):
+    if not ANDROID:
+        return _sim(f"\"Ei Hope\" ligado (frase \"{frase}\") — no PC use Ctrl+Espaço")
+    try:
+        _wake().ligar(_ctx(), chave, frase, float(sensibilidade))
+        return _ok("Ei Hope ligado")
+    except Exception as e:
+        return _erro(e)
+
+
+def _wake_cmd(nome):
+    if not ANDROID:
+        return
+    try:
+        W = _wake()
+        W.comando(_ctx(), getattr(W, nome))
+    except Exception:
+        pass
+
+
+def ei_hope_desligar():
+    _wake_cmd("DESLIGAR")
+
+
+def ei_hope_pausar():
+    _wake_cmd("PAUSAR")
+
+
+def ei_hope_retomar():
+    _wake_cmd("RETOMAR")
+
+
+def ei_hope_estado():
+    """(estado, mensagem). estado: desligado | preparando | ouvindo | pausado | erro."""
+    if not ANDROID:
+        return ("pc", "No PC o \"Ei Hope\" é o atalho Ctrl+Espaço.")
+    try:
+        e, _, m = str(_wake().estado(_ctx())).partition("|")
+        return (e, m)
+    except Exception as ex:
+        return ("erro", str(ex))
+
+
+def notificacoes_liberadas():
+    if not ANDROID:
+        return False
+    try:
+        Secure = autoclass("android.provider.Settings$Secure")
+        lst = Secure.getString(_ctx().getContentResolver(), "enabled_notification_listeners") or ""
+        return _ctx().getPackageName() in str(lst)
+    except Exception:
+        return False
+
+
+def abrir_acesso_notificacoes():
+    if not ANDROID:
+        return _sim("abrir 'Acesso a notificações'")
+    return abrir_config_acao("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
+
+
+def pode_sobrepor():
+    if not ANDROID:
+        return False
+    try:
+        return bool(_wake().podeSobrepor(_ctx()))
+    except Exception:
+        return False
+
+
+def pedir_sobreposicao():
+    if not ANDROID:
+        return _sim("abrir 'Sobrepor a outros apps'")
+    try:
+        i = Intent("android.settings.action.MANAGE_OVERLAY_PERMISSION",
+                   Uri.parse("package:" + _ctx().getPackageName()))
+        _start(i)
+        return _ok("tela de permissão aberta")
+    except Exception as e:
+        return _erro(e)
+
+
+def bateria_liberada():
+    if not ANDROID:
+        return False
+    try:
+        pm = _ctx().getSystemService(Context.POWER_SERVICE)
+        return bool(pm.isIgnoringBatteryOptimizations(_ctx().getPackageName()))
+    except Exception:
+        return False
+
+
+def pedir_bateria():
+    """Sem isso alguns celulares (Xiaomi, Samsung...) matam o "Ei Hope" depois de um tempo."""
+    if not ANDROID:
+        return _sim("pedir para não economizar bateria na Hope")
+    try:
+        i = Intent("android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+                   Uri.parse("package:" + _ctx().getPackageName()))
+        _start(i)
+        return _ok("pedido aberto")
+    except Exception:
+        return abrir_config_acao("android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS")
+
+
+def abrir_assistente_padrao():
+    """Tela 'App assistente digital' (escolher a Hope)."""
+    if not ANDROID:
+        return _sim("abrir 'App assistente digital'")
+    for acao in ("android.settings.MANAGE_DEFAULT_APPS_SETTINGS", "android.settings.VOICE_INPUT_SETTINGS"):
+        r = abrir_config_acao(acao)
+        if r.get("ok"):
+            return r
+    return _erro("não achei a tela de apps padrão")
+
+
+def abrir_config_acao(acao):
+    try:
+        _start(Intent(acao))
+        return _ok("configurações abertas")
+    except Exception as e:
+        return _erro(e)
+
+
+def para_tras():
+    """Devolve a tela para o app que estava aberto antes do "Ei Hope"."""
+    if ANDROID:
+        try:
+            _ctx().moveTaskToBack(True)
+        except Exception:
+            pass
+
+
+def pedir_permissoes():
+    if not ANDROID:
+        return
+    try:
+        from android.permissions import request_permissions, Permission  # type: ignore
+        request_permissions([Permission.RECORD_AUDIO, Permission.POST_NOTIFICATIONS])
+    except Exception:
+        pass

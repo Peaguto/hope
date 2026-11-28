@@ -1,0 +1,264 @@
+"""Captura automática de gastos a partir das notificações do celular.
+
+Lê o aviso da Carteira do Google (compra no cartão) e os avisos de Pix/compra dos bancos,
+tira valor, estabelecimento e categoria e registra no financeiro.
+
+No Android quem entrega as notificações é um serviço nativo (fase 2). No PC dá para testar
+colando o texto de uma notificação em Ajustes > Captura de gastos.
+Tudo é lido aqui no aparelho com regras simples; nada é enviado para a IA.
+"""
+import hashlib
+import re
+from datetime import datetime, timedelta
+
+import db
+
+# apps cujas notificações a Hope lê (nome amigável)
+APPS = {
+    "com.google.android.apps.walletnfcrel": "Carteira do Google",
+    "com.nu.production": "Nubank",
+    "br.com.intermedium": "Inter",
+    "com.itau": "Itaú",
+    "com.itau.iti": "iti",
+    "br.com.bradesco": "Bradesco",
+    "com.bradesco.next": "next",
+    "com.santander.app": "Santander",
+    "br.com.bb.android": "Banco do Brasil",
+    "br.com.gabba.Caixa": "Caixa",
+    "br.gov.caixa.tem": "Caixa Tem",
+    "com.c6bank.app": "C6 Bank",
+    "com.picpay": "PicPay",
+    "com.mercadopago.wallet": "Mercado Pago",
+    "br.com.original.bank": "Original",
+    "com.neon": "Neon",
+    "com.pagseguro.pagbank": "PagBank",
+    "br.com.uol.ps.myaccount": "PagBank",
+    "com.btg.pactual.banking": "BTG",
+    "br.com.xp.carteira": "XP",
+    "com.sicredi.app": "Sicredi",
+    "br.com.sicoob.sicoobnet": "Sicoob",
+    "com.willbank": "Will Bank",
+}
+
+VALOR = re.compile(r"R\$\s?(-?\d{1,3}(?:\.\d{3})*,\d{2}|\d+(?:,\d{2})?)")
+IGNORAR = re.compile(r"recusad|negad|n[ãa]o (?:foi )?(?:aprovad|autorizad|conclu[íi]d|realizad)|cancelad|"
+                     r"bloquead|fatura|limite dispon|limite de|vence|vencimento|boleto gerado|agendad|"
+                     r"cashback|oferta|promo|empr[ée]stimo|investi|rendeu|rendimento|c[óo]digo|senha|token",
+                     re.I)
+ENTRADA = re.compile(r"recebeu|recebid[oa]|caiu na (?:sua )?conta|cr[ée]dito em conta|dep[óo]sito recebido|"
+                     r"estorno|reembolso|devolu[çc][ãa]o", re.I)
+PIX = re.compile(r"\bpix\b|transfer[êe]ncia", re.I)
+SAIDA = re.compile(r"compra|aprovad|pagamento|pagou|enviad[oa]|enviou|transferiu|d[ée]bito|saque|"
+                   r"voc[êe] (?:fez|realizou)|realizad[oa]", re.I)
+
+CATEGORIAS = [
+    ("Alimentação", r"ifood|rappi|restaurante|lanchonete|padaria|panificadora|pizz|burger|lanche|"
+                    r"mcdonald|bk |burguer|subway|outback|sushi|churras|bar |boteco|cafe|café|starbucks|"
+                    r"a[çc]a[íi]|sorvet|doceria|confeitaria|habib|giraffas|spoleto|coco bambu"),
+    ("Mercado", r"mercado|supermerc|atacad|assa[íi]|carrefour|p[ãa]o de a[çc]ucar|hortifruti|"
+                r"sacol[ãa]o|quitanda|zaffari|savegnago|condor|angeloni|minimercado|hipermerc"),
+    ("Transporte", r"uber|99 ?app|99 ?pop|99taxi|cabify|posto|shell|ipiranga|petrobras|br mania|"
+                   r"combust|estacionament|ped[áa]gio|sem parar|conectcar|metr[ôo]|bilhete|[ôo]nibus|recarga bu"),
+    ("Saúde", r"farm[áa]cia|drogaria|droga ?raia|drogasil|pague menos|panvel|hospital|cl[íi]nica|"
+              r"laborat|m[ée]dic|odonto|dentist|unimed|hapvida|amil"),
+    ("Assinaturas", r"netflix|spotify|youtube|prime video|amazon prime|disney|hbo|max\.com|globoplay|"
+                    r"deezer|apple\.com|icloud|google one|google storage|chatgpt|openai|adobe|canva|"
+                    r"microsoft|xbox|playstation|psn|steam|crunchyroll|paramount|star\+|claude|anthropic"),
+    ("Contas", r"enel|sabesp|cemig|copel|light|celesc|energia|[áa]gua|saneamento|g[áa]s|comg[áa]s|"
+               r"vivo|claro|tim |oi |internet|net |telefon|condom[íi]nio|iptu|ipva|detran"),
+    ("Compras", r"amazon|mercado ?livre|mercadolivre|shopee|shein|aliexpress|magalu|magazine|americanas|"
+                r"casas bahia|kabum|renner|riachuelo|c&a|zara|centauro|netshoes|decathlon|leroy|"
+                r"tok ?stok|ikea|lojas|shopping"),
+    ("Lazer", r"cinema|cinemark|ingresso|sympla|eventim|teatro|show|parque|bilheteria|game|"
+              r"clube|academia|smart ?fit|bluefit|viagem|hotel|airbnb|booking|decolar|latam|gol |azul "),
+    ("Educação", r"escola|faculdade|universidade|curso|udemy|alura|hotmart|livraria|saraiva|kindle"),
+    ("Pets", r"pet|petz|cobasi|veterin|ra[çc][ãa]o"),
+]
+
+
+def _num(txt):
+    return float(txt.replace(".", "").replace(",", "."))
+
+
+def categoria(descricao):
+    d = " " + descricao.lower() + " "
+    for cat, padrao in CATEGORIAS:
+        if re.search(padrao, d):
+            return cat
+    return "Outros"
+
+
+def _limpa_nome(s):
+    s = re.sub(r"\s+", " ", s or "").strip(" .:-–•*")
+    s = re.sub(r"(?i)\b(?:no|na|em|para|pra|de)\s*$", "", s).strip()
+    return s[:60]
+
+
+RUIM = re.compile(r"cart[ãa]o|final \d|conta|aprovad|compra|seu |sua |valor|pix|transfer|voc[êe]", re.I)
+
+
+def _estabelecimento(titulo, texto, eh_carteira):
+    # Carteira do Google: título = estabelecimento; texto = "R$ 35,00 com Nubank •••• 1234"
+    if eh_carteira and titulo and not VALOR.search(titulo):
+        return _limpa_nome(titulo)
+    t = texto if VALOR.search(texto) else f"{titulo} {texto}"
+    fim = r"(?=\s+(?:para o|pra o|no cart|com o|com cart|com final|foi|às|as \d|via|no valor|em \d)|[.,!;]|$)"
+    for padrao in [r"\bem\s+(?!\d)(.+?)" + fim,
+                   r"\b(?:para|pra)\s+(.+?)" + fim,
+                   r"\bde\s+(?!R\$)(.+?)" + fim,
+                   r"\bno\s+(?!valor|cart)(.+?)" + fim]:
+        for m in re.finditer(padrao, t, re.I):
+            nome = _limpa_nome(re.sub(r"\s+\d+$", "", m.group(1)))
+            if nome and len(nome) > 1 and not VALOR.search(nome) and not RUIM.search(nome):
+                return nome
+    return ""
+
+
+def interpretar(pacote, titulo, texto):
+    """Devolve dict da transação ou None se o aviso não for uma movimentação."""
+    titulo, texto = (titulo or "").strip(), (texto or "").strip()
+    tudo = f"{titulo} {texto}"
+    m = VALOR.search(tudo)
+    if not m or IGNORAR.search(tudo):
+        return None
+    valor = abs(_num(m.group(1)))
+    if valor <= 0:
+        return None
+    eh_carteira = pacote == "com.google.android.apps.walletnfcrel"
+    pix = bool(PIX.search(tudo))
+    if ENTRADA.search(tudo):
+        tipo = "entrada"
+    elif eh_carteira or SAIDA.search(tudo):
+        tipo = "saida"
+    else:
+        return None
+    nome = _estabelecimento(titulo, texto, eh_carteira)
+    if tipo == "entrada":
+        cat = "Outros"
+        desc = ("Pix de " if pix else "Recebido de ") + nome if nome else ("Pix recebido" if pix else "Recebido")
+    else:
+        cat = categoria(nome or tudo)
+        desc = (("Pix para " + nome) if nome else "Pix enviado") if pix else (nome or "Compra no cartão")
+    return {"tipo": tipo, "valor": valor, "categoria": cat, "descricao": desc,
+            "meio": "pix" if pix else ("conta" if tipo == "entrada" else "cartao"), "origem": APPS.get(pacote, pacote or "manual"),
+            "data": datetime.now().date().isoformat()}
+
+
+def ativa():
+    return db.cfg("captura_ativa", "1") == "1"
+
+
+def modo():
+    """auto = registra direto; confirmar = fica esperando você aprovar em Finanças."""
+    return db.cfg("captura_modo", "auto")
+
+
+def receber(pacote, titulo, texto, quando=None):
+    """Ponto de entrada: chamado para cada notificação. Devolve o registro da captura ou None."""
+    if not ativa():
+        return None
+    if pacote and pacote not in APPS and db.cfg("captura_todos", "0") != "1":
+        return None
+    t = interpretar(pacote, titulo, texto)
+    if not t:
+        return None
+    quando = quando or datetime.now()
+    t["data"] = quando.date().isoformat()
+    # o Android às vezes repete a mesma notificação: ignora repetidas em 10 minutos
+    chave = hashlib.sha1(f"{pacote}|{titulo}|{texto}".encode()).hexdigest()
+    lim = (quando - timedelta(minutes=10)).isoformat(timespec="seconds")
+    if db._q("SELECT 1 FROM capturas WHERE hash=? AND quando>=?", (chave, lim)):
+        return None
+    status = "registrado" if modo() == "auto" else "pendente"
+    tid = None
+    if status == "registrado":
+        tid = db.registrar_transacao(t["tipo"], t["valor"], t["categoria"], t["descricao"], t["data"])
+    cid = db._x("INSERT INTO capturas (hash,quando,pacote,titulo,texto,tipo,valor,categoria,descricao,meio,status,"
+                "transacao_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (chave, quando.isoformat(timespec="seconds"), pacote, titulo, texto, t["tipo"], t["valor"],
+                 t["categoria"], t["descricao"], t["meio"], status, tid))
+    return dict(t, id=cid, status=status, transacao_id=tid)
+
+
+FILA = "hope_notificacoes.jsonl"          # escrita pelo HopeNotificationListener.java
+ARQ_PACOTES = "hope_pacotes.txt"          # quais apps o leitor nativo deve guardar
+
+
+def escrever_pacotes(pasta):
+    """Diz ao leitor nativo quais apps observar (só bancos/Carteira; '*' = todos)."""
+    import os
+    lista = ["*"] if db.cfg("captura_todos", "0") == "1" else sorted(APPS)
+    if not ativa():
+        lista = ["nenhum"]
+    caminho = os.path.join(pasta, ARQ_PACOTES)
+    novo = "\n".join(lista) + "\n"
+    try:
+        with open(caminho, encoding="utf-8") as f:
+            if f.read() == novo:
+                return
+    except OSError:
+        pass
+    with open(caminho, "w", encoding="utf-8") as f:
+        f.write(novo)
+
+
+def processar_fila(pasta, ao_registrar=None):
+    """Lê os avisos guardados pelo leitor nativo. ao_registrar(captura) para cada lançamento."""
+    import json
+    import os
+    caminho = os.path.join(pasta, FILA)
+    if not os.path.exists(caminho):
+        return []
+    tmp = caminho + f".{os.getpid()}"
+    try:
+        os.replace(caminho, tmp)  # atômico: novos avisos vão para um arquivo novo
+    except OSError:
+        return []
+    feitas = []
+    with open(tmp, encoding="utf-8", errors="replace") as f:
+        for linha in f:
+            try:
+                n = json.loads(linha)
+                quando = datetime.fromtimestamp(n.get("quando", 0) / 1000) if n.get("quando") else None
+                r = receber(n.get("pacote", ""), n.get("titulo", ""), n.get("texto", ""), quando)
+                if r:
+                    feitas.append(r)
+                    if ao_registrar:
+                        ao_registrar(r)
+            except Exception:
+                continue
+    os.remove(tmp)
+    return feitas
+
+
+def frase_aviso(r):
+    """Título e texto da notificação "Hope anotou" (sem depender do Kivy: roda no serviço)."""
+    v = f"{r['valor']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    acao = "Hope anotou" if r["status"] == "registrado" else "Hope: confirme este lançamento"
+    sinal = "+" if r["tipo"] == "entrada" else "-"
+    return acao, f"{r['descricao']} · {sinal}R$ {v} · {r['categoria']}"
+
+
+def pendentes():
+    return db._q("SELECT * FROM capturas WHERE status='pendente' ORDER BY quando DESC")
+
+
+def recentes(n=20):
+    return db._q("SELECT * FROM capturas ORDER BY quando DESC LIMIT ?", (n,))
+
+
+def aprovar(cid, categoria_=None, descricao=None):
+    c = db._q("SELECT * FROM capturas WHERE id=?", (cid,))
+    if not c or c[0]["status"] != "pendente":
+        return
+    c = c[0]
+    tid = db.registrar_transacao(c["tipo"], c["valor"], categoria_ or c["categoria"], descricao or c["descricao"],
+                                 c["quando"][:10])
+    db._x("UPDATE capturas SET status='registrado', transacao_id=? WHERE id=?", (tid, cid))
+
+
+def ignorar(cid):
+    c = db._q("SELECT * FROM capturas WHERE id=?", (cid,))
+    if c and c[0]["transacao_id"]:
+        db.apagar_transacao(c[0]["transacao_id"])
+    db._x("UPDATE capturas SET status='ignorado', transacao_id=NULL WHERE id=?", (cid,))
