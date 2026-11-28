@@ -38,6 +38,15 @@ a voz do Windows; o microfone só funciona no celular.
 - **Ajustes**: chave e modelo, seu nome e a personalidade da Hope, **o que a Hope sabe de você**
   (ver, corrigir, ensinar, apagar), captura de gastos, backup (exportar/importar JSON, sem a chave).
 
+### Modo conversa contínua (como o Gemini Live)
+Botão 🎧 no chat, "Conversar por voz" no assistente rápido, e é o que o "Ei Hope", o botão de
+assistente do Android, a barra "Fale com a Hope" e o Ctrl+Espaço abrem (dá para trocar pelo
+pop-up rápido em Ajustes). A Hope escuta sem o pop-up do Google (mostra o que você fala ao vivo),
+responde falando, curto, e volta a ouvir sozinha. Toque na bolinha para interromper ou pausar;
+diga "tchau" ou "pode parar" para encerrar. No PC a conversa é digitada e respondida em voz.
+**Voz da Hope** (Ajustes): escolha entre as vozes instaladas no celular (as "online" soam mais
+naturais), velocidade e tom, com "Ouvir um exemplo".
+
 ### Memória da Hope
 Quando você conta algo duradouro ("sou vegetariano", "minha mãe se chama Ana", "recebo dia 5"), ela
 guarda sozinha e usa nas próximas conversas. Tudo aparece em Ajustes para você conferir.

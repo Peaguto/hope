@@ -257,47 +257,23 @@ def abrir_config(qual="geral"):
 
 
 # ---------------------------------------------------------------- voz
-_tts = None
-
-
 def falar(texto):
-    """Lê o texto em voz alta (Android: TextToSpeech; Windows: voz do sistema)."""
-    texto = re.sub(r"[*_#`>\[\]]", "", texto)[:1500]
-    if ANDROID:
-        global _tts
-        try:
-            if _tts is None:
-                TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-                Locale = autoclass("java.util.Locale")
-                _tts = TextToSpeech(_ctx(), None)
-                _tts.setLanguage(Locale("pt", "BR"))
-            _tts.speak(texto, 0, None, "hope")
-        except Exception:
-            pass
-        return
-    if sys.platform.startswith("win"):
-        seguro = texto.replace("'", "''").replace("\n", " ")
-        cmd = ("Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-               "foreach($v in $s.GetInstalledVoices()){if($v.VoiceInfo.Culture.Name -eq 'pt-BR'){"
-               "$s.SelectVoice($v.VoiceInfo.Name)}}; $s.Rate=1; $s.Speak('" + seguro + "')")
-        threading.Thread(target=lambda: subprocess.run(
-            ["powershell", "-NoProfile", "-Command", cmd],
-            creationflags=0x08000000), daemon=True).start()
+    """Lê o texto em voz alta com a voz escolhida em Ajustes (voz.py)."""
+    import voz
+    voz.falar(texto)
 
 
 def parar_fala():
-    if ANDROID and _tts is not None:
-        try:
-            _tts.stop()
-        except Exception:
-            pass
+    import voz
+    voz.calar()
 
 
 _cb_voz = None
 
 
-def ouvir(callback):
-    """Abre o reconhecimento de voz do Android e chama callback(texto). No PC devolve None."""
+def ouvir(callback, ao_parcial=None):
+    """Escuta uma fala e chama callback(texto ou None). Sem pop-up quando o celular permite.
+    ao_parcial(texto) recebe o que está sendo dito, ao vivo. No PC devolve None."""
     if not ANDROID:
         callback(None)
         return
@@ -307,6 +283,22 @@ def ouvir(callback):
     def depois(texto):
         ei_hope_retomar()
         callback(texto)
+
+    import voz
+    if voz.pode_ouvir():
+        def evento(tipo, texto):
+            if tipo == "parcial" and ao_parcial:
+                ao_parcial(texto)
+            elif tipo == "final":
+                voz.ao_evento(None)
+                depois(texto or None)
+            elif tipo == "erro":
+                voz.ao_evento(None)
+                depois(None)
+        voz.ao_evento(evento)
+        voz.ouvir()
+        return
+    # celular sem reconhecimento embutido: usa a tela do Google
     _cb_voz = depois
     RecognizerIntent = autoclass("android.speech.RecognizerIntent")
     i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)

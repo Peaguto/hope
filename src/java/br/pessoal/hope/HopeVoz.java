@@ -1,0 +1,225 @@
+package br.pessoal.hope;
+
+import android.content.Context;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Voz da Hope sem o pop-up do Google: escuta com o SpeechRecognizer do Android (com texto
+ * parcial enquanto você fala) e fala com o TextToSpeech na voz escolhida.
+ *
+ * Tudo que acontece vira ouvinte.evento(tipo, texto):
+ *   tts_pronto, pronto (pode falar), comecou, nivel (volume), parcial, final, erro (código),
+ *   falando, fim_fala, fala_parada
+ */
+public class HopeVoz {
+    public interface Ouvinte {
+        void evento(String tipo, String texto);
+    }
+
+    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static Context ctx;
+    private static Ouvinte ouvinte;
+    private static SpeechRecognizer sr;
+    private static TextToSpeech tts;
+    private static boolean ttsPronto = false;
+    private static String[] falaPendente = null;
+    private static long ultimoNivel = 0;
+    private static int contador = 0;
+
+    private static void emitir(String tipo, String texto) {
+        Ouvinte o = ouvinte;
+        if (o == null) return;
+        try {
+            o.evento(tipo, texto == null ? "" : texto);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void iniciar(Context c, Ouvinte o) {
+        ctx = c.getApplicationContext();
+        ouvinte = o;
+        main.post(() -> {
+            if (tts != null) {
+                emitir("tts_pronto", ttsPronto ? "1" : "0");
+                return;
+            }
+            tts = new TextToSpeech(ctx, status -> {
+                ttsPronto = status == TextToSpeech.SUCCESS;
+                if (ttsPronto) {
+                    tts.setLanguage(new Locale("pt", "BR"));
+                    tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                        @Override public void onStart(String id) { emitir("falando", id); }
+                        @Override public void onDone(String id) { emitir("fim_fala", id); }
+                        @Override public void onError(String id) { emitir("fim_fala", id); }
+                        @Override public void onStop(String id, boolean interrompido) { emitir("fala_parada", id); }
+                    });
+                    if (falaPendente != null) {
+                        String[] f = falaPendente;
+                        falaPendente = null;
+                        falar(f[0], f[1], Float.parseFloat(f[2]), Float.parseFloat(f[3]));
+                    }
+                }
+                emitir("tts_pronto", ttsPronto ? "1" : "0");
+            });
+        });
+    }
+
+    public static boolean reconhecimentoDisponivel(Context c) {
+        return SpeechRecognizer.isRecognitionAvailable(c);
+    }
+
+    // ------------------------------------------------------------ ouvir
+    public static void ouvir() {
+        main.post(() -> {
+            try {
+                if (sr == null) {
+                    sr = SpeechRecognizer.createSpeechRecognizer(ctx);
+                    sr.setRecognitionListener(new RecognitionListener() {
+                        @Override public void onReadyForSpeech(Bundle b) { emitir("pronto", ""); }
+                        @Override public void onBeginningOfSpeech() { emitir("comecou", ""); }
+                        @Override public void onRmsChanged(float v) {
+                            long agora = System.currentTimeMillis();
+                            if (agora - ultimoNivel > 90) {
+                                ultimoNivel = agora;
+                                emitir("nivel", String.valueOf(v));
+                            }
+                        }
+                        @Override public void onBufferReceived(byte[] b) { }
+                        @Override public void onEndOfSpeech() { emitir("fim_voz", ""); }
+                        @Override public void onError(int erro) { emitir("erro", String.valueOf(erro)); }
+                        @Override public void onResults(Bundle b) { emitir("final", primeiro(b)); }
+                        @Override public void onPartialResults(Bundle b) { emitir("parcial", primeiro(b)); }
+                        @Override public void onEvent(int t, Bundle b) { }
+                    });
+                }
+                Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR");
+                i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+                i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+                i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.getPackageName());
+                i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500);
+                i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200);
+                sr.startListening(i);
+            } catch (Throwable e) {
+                emitir("erro", "99");
+            }
+        });
+    }
+
+    private static String primeiro(Bundle b) {
+        if (b == null) return "";
+        ArrayList<String> l = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        return (l == null || l.isEmpty()) ? "" : l.get(0);
+    }
+
+    public static void pararOuvir() {
+        main.post(() -> {
+            if (sr != null) {
+                try {
+                    sr.cancel();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    public static void liberar() {
+        main.post(() -> {
+            if (sr != null) {
+                try {
+                    sr.destroy();
+                } catch (Throwable ignored) {
+                }
+                sr = null;
+            }
+        });
+    }
+
+    // ------------------------------------------------------------ falar
+    /** voz = nome da voz ("" = padrão pt-BR); velocidade e tom: 1.0 = normal. */
+    public static void falar(String texto, String voz, float velocidade, float tom) {
+        main.post(() -> {
+            if (tts == null || !ttsPronto) {
+                falaPendente = new String[]{texto, voz, String.valueOf(velocidade), String.valueOf(tom)};
+                return;
+            }
+            try {
+                boolean achou = false;
+                if (voz != null && !voz.isEmpty() && tts.getVoices() != null) {
+                    for (Voice v : tts.getVoices()) {
+                        if (v.getName().equals(voz)) {
+                            tts.setVoice(v);
+                            achou = true;
+                            break;
+                        }
+                    }
+                }
+                if (!achou) tts.setLanguage(new Locale("pt", "BR"));
+                tts.setSpeechRate(velocidade);
+                tts.setPitch(tom);
+                // textos longos: o TTS tem limite por fala, então divide em partes
+                int max = Math.max(200, TextToSpeech.getMaxSpeechInputLength() - 50);
+                List<String> partes = new ArrayList<>();
+                String resto = texto;
+                while (resto.length() > max) {
+                    int corte = Math.max(resto.lastIndexOf(". ", max), resto.lastIndexOf(" ", max));
+                    if (corte < max / 2) corte = max;
+                    partes.add(resto.substring(0, corte + 1));
+                    resto = resto.substring(corte + 1);
+                }
+                partes.add(resto);
+                contador++;
+                for (int k = 0; k < partes.size(); k++) {
+                    String id = (k == partes.size() - 1 ? "fim_" : "parte_") + contador + "_" + k;
+                    tts.speak(partes.get(k), k == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, id);
+                }
+            } catch (Throwable e) {
+                emitir("fim_fala", "erro");
+            }
+        });
+    }
+
+    public static void calar() {
+        main.post(() -> {
+            falaPendente = null;
+            if (tts != null) tts.stop();
+        });
+    }
+
+    public static boolean falando() {
+        return tts != null && tts.isSpeaking();
+    }
+
+    /** Vozes instaladas: "nome|idioma|qualidade|precisa_internet|instalada", uma por linha, pt primeiro. */
+    public static String vozes() {
+        if (tts == null || !ttsPronto || tts.getVoices() == null) return "";
+        List<String> pt = new ArrayList<>();
+        List<String> outras = new ArrayList<>();
+        for (Voice v : tts.getVoices()) {
+            boolean instalada = v.getFeatures() == null || !v.getFeatures().contains("notInstalled");
+            String l = v.getName() + "|" + v.getLocale().toLanguageTag() + "|" + v.getQuality() + "|"
+                    + (v.isNetworkConnectionRequired() ? 1 : 0) + "|" + (instalada ? 1 : 0);
+            if ("pt".equals(v.getLocale().getLanguage())) pt.add(l);
+            else outras.add(l);
+        }
+        Collections.sort(pt);
+        Collections.sort(outras);
+        pt.addAll(outras);
+        return android.text.TextUtils.join("\n", pt);
+    }
+}

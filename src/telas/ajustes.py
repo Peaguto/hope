@@ -9,6 +9,7 @@ import acoes
 import captura
 import db
 import ia
+import voz
 from telas.base import Item, Tela
 from ui import C, Campo, Card, Janela, aviso, btn, confirmar, dinheiro, em, formulario, linha, lista_rolavel, texto
 
@@ -75,11 +76,31 @@ class TelaAjustes(Tela):
 
         # voz e aparelho
         k = Card(padding=dp(16))
-        k.add_widget(texto(em("🎙️") + "  Voz e celular", 17, negrito=True))
+        k.add_widget(texto(em("🎙️") + "  Voz da Hope", 17, negrito=True))
         falar = db.cfg("falar", "1") == "1"
-        k.add_widget(btn((em("✔") + "  " if falar else "") + "Hope responde em voz alta",
+        k.add_widget(btn((em("✔") + "  " if falar else "") + "Responder em voz alta no chat",
                          lambda: (db.set_cfg("falar", "0" if falar else "1"), self.atualizar()),
-                         "pri" if falar else "card2"))
+                         "pri" if falar else "card2", alt=40, tam=13))
+        nome_voz = db.cfg("voz_nome", "")
+        k.add_widget(texto("Voz", 12, "sub"))
+        k.add_widget(btn((em("🗣️") + "  " + (voz.rotulo_voz({"nome": nome_voz, "idioma": "", "qualidade": 0,
+                                                              "internet": False, "instalada": True})
+                                                 if nome_voz else "Padrão do celular (português)")),
+                         self.escolher_voz, "card2", alt=40, tam=13))
+        for titulo, chave, opcoes in [
+                ("Velocidade", "voz_vel", [("0.8", "Devagar"), ("1.0", "Normal"), ("1.2", "Rápida"), ("1.4", "Bem rápida")]),
+                ("Tom", "voz_tom", [("0.85", "Mais grave"), ("1.0", "Normal"), ("1.15", "Mais agudo")])]:
+            atual = db.cfg(chave, "1.0")
+            k.add_widget(texto(titulo, 12, "sub"))
+            k.add_widget(linha(*[btn(n, lambda v=v, chave=chave: (db.set_cfg(chave, v), self.atualizar()),
+                                     "pri" if v == atual else "card2", alt=36, tam=12) for v, n in opcoes], altura=36))
+        k.add_widget(btn(em("🔊") + "  Ouvir um exemplo", self.exemplo_voz, alt=40, tam=13))
+        modo = db.cfg("ei_hope_modo", "conversa")
+        k.add_widget(texto("O \"Ei Hope\", o botão de assistente e o Ctrl+Espaço abrem", 12, "sub"))
+        k.add_widget(linha(btn("Conversa contínua", lambda: (db.set_cfg("ei_hope_modo", "conversa"), self.atualizar()),
+                               "pri" if modo == "conversa" else "card2", alt=38, tam=12),
+                           btn("Pop-up rápido", lambda: (db.set_cfg("ei_hope_modo", "rapido"), self.atualizar()),
+                               "pri" if modo != "conversa" else "card2", alt=38, tam=12), altura=38))
         c.add_widget(k)
 
         # Ei Hope
@@ -238,6 +259,41 @@ class TelaAjustes(Tela):
             Clock.schedule_once(ui)
         import threading
         threading.Thread(target=fim, daemon=True).start()
+
+    # ---------------------------------------------------------- voz
+    def exemplo_voz(self):
+        nome = db.cfg("nome_usuario", "")
+        voz.falar(f"Oi{', ' + nome if nome else ''}! Essa é a minha voz. Gastou trinta e cinco reais no almoço? "
+                  "Pode deixar que eu anoto.")
+
+    def escolher_voz(self):
+        j = Janela("Carregando vozes...")
+        j.open()
+
+        def carregar(dt):
+            lista = voz.vozes()
+            j.dismiss()
+            if not lista:
+                aviso("Nenhuma voz encontrada. No celular, instale vozes em Configurações › Idioma › "
+                      "Saída de texto para voz.", 5)
+                return
+            pt = [v for v in lista if v["idioma"].lower().startswith("pt")]
+            mostrar = pt or lista
+            rotulos = ["Padrão do celular (português)"] + [v["rotulo"] for v in mostrar]
+            por_rotulo = {v["rotulo"]: v["nome"] for v in mostrar}
+            atual = db.cfg("voz_nome", "")
+            atual_rot = next((v["rotulo"] for v in mostrar if v["nome"] == atual), rotulos[0])
+
+            def salvar(v):
+                db.set_cfg("voz_nome", por_rotulo.get(v["voz"], ""))
+                self.atualizar()
+                self.exemplo_voz()
+            formulario("Escolher a voz", [{"nome": "voz", "rotulo": f"{len(mostrar)} vozes em português"
+                                           if pt else "Vozes instaladas", "tipo": "escolha", "opcoes": rotulos,
+                                           "valor": atual_rot}], salvar,
+                       extra=texto("\"online\" usa a internet e soa mais natural; \"baixar\" ainda precisa ser "
+                                   "instalada nas configurações de voz do celular.", 12, "sub"))
+        Clock.schedule_once(carregar, 0.3)
 
     def testar_captura(self):
         nomes = {v: k for k, v in captura.APPS.items()}

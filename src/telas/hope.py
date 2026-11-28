@@ -99,6 +99,7 @@ class TelaHope(Tela):
     def __init__(self, **kw):
         super().__init__(**kw)
         self.l_titulo.text = "Hope  [size=13sp][color=#9AA1AE]sua assistente[/color][/size]"
+        self.acao_topo(em("🎧"), lambda: __import__("telas.conversa", fromlist=["x"]).abrir_conversa())
         self.b_voz = self.acao_topo("", self._alterna_voz)
         self._pinta_voz()
         self.acao_topo(em("🗑️"), lambda: confirmar("Limpar a conversa? (a memória da Hope continua)",
@@ -224,10 +225,16 @@ class AssistenteRapido(ModalView):
         barra.add_widget(self.entrada)
         barra.add_widget(mic)
         self.card.add_widget(barra)
+        self.card.add_widget(btn(em("🎧") + "  Conversar por voz (mãos livres)", self._conversar, "card2", alt=40, tam=13))
         self.add_widget(self.card)
         self.bind(on_open=lambda *_: Clock.schedule_once(
             lambda dt: self.ouvir() if (ouvir_ja and acoes.ANDROID) else setattr(self.entrada, "focus", True), 0.15))
         self.bind(on_dismiss=lambda *_: acoes.parar_fala())
+
+    def _conversar(self):
+        self.dismiss()
+        from telas.conversa import abrir_conversa
+        Clock.schedule_once(lambda dt: abrir_conversa(), 0.2)
 
     def ouvir(self):
         self.status.text = "Ouvindo..."
@@ -240,7 +247,7 @@ class AssistenteRapido(ModalView):
                 self.entrada.focus = True
                 return
             self.enviar(t)
-        acoes.ouvir(ouviu)
+        acoes.ouvir(ouviu, lambda p: setattr(self.status, "text", p or "Ouvindo..."))
 
     def enviar(self, txt=None):
         txt = (txt or self.entrada.text).strip()
@@ -268,6 +275,15 @@ class AssistenteRapido(ModalView):
 
 
 _aberto = None
+
+
+def chamar_hope(origem=""):
+    """O que o "Ei Hope", o botão de assistente, o Ctrl+Espaço e a barra do início abrem."""
+    if db.cfg("ei_hope_modo", "conversa") == "conversa":
+        from telas.conversa import abrir_conversa
+        abrir_conversa(origem)
+    else:
+        abrir_rapido(True, origem)
 
 
 def abrir_rapido(ouvir_ja=False, origem=""):

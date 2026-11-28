@@ -303,11 +303,11 @@ def _limpa(obj, limite=6000):
 
 
 # ---------------------------------------------------------------- conversa
-def conversar(texto, ao_terminar, ao_acao=None, salvar=True):
+def conversar(texto, ao_terminar, ao_acao=None, salvar=True, voz=False):
     """Roda em thread. ao_terminar(resposta|None, erro|None); ao_acao(rotulo, resultado) a cada ferramenta."""
     def rodar():
         try:
-            resposta = _conversar(texto, ao_acao, salvar)
+            resposta = _conversar(texto, ao_acao, salvar, voz)
             ao_terminar(resposta, None)
         except ErroIA as e:
             ao_terminar(None, str(e))
@@ -316,8 +316,17 @@ def conversar(texto, ao_terminar, ao_acao=None, salvar=True):
     threading.Thread(target=rodar, daemon=True).start()
 
 
-def _conversar(texto, ao_acao, salvar):
-    msgs = [{"role": "system", "content": _sistema()}]
+MODO_VOZ = """
+
+MODO CONVERSA POR VOZ (agora): o usuário está falando com você e vai OUVIR a resposta.
+- Responda como numa ligação: 1 a 3 frases curtas, naturais, sem listas, sem markdown, sem emojis.
+- Números e valores por extenso quando ajudar a fala ("trinta e cinco reais").
+- Se a resposta precisar ser longa, dê o essencial e pergunte se ele quer mais detalhes.
+- O texto que chega pode ter erros de transcrição: interprete pelo sentido."""
+
+
+def _conversar(texto, ao_acao, salvar, voz=False):
+    msgs = [{"role": "system", "content": _sistema() + (MODO_VOZ if voz else "")}]
     for m in db.historico(int(db.cfg("memoria_curta", "20") or 20)):
         msgs.append({"role": m["papel"], "content": m["conteudo"]})
     msgs.append({"role": "user", "content": texto})

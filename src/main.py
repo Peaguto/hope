@@ -109,6 +109,8 @@ class HopeApp(App):
 
     def on_start(self):
         acoes.pedir_permissoes()
+        import voz
+        voz.iniciar()  # prepara a voz cedo (no Android o TTS demora um pouco para ficar pronto)
         self.sincronizar_captura()
         if acoes.ANDROID:
             from android import activity  # type: ignore
@@ -133,8 +135,8 @@ class HopeApp(App):
             origem = intent.getStringExtra("hope_origem") or ""
             intent.removeExtra("hope_ouvir")  # não reabrir ao girar a tela
             from kivy.clock import Clock
-            from telas.hope import abrir_rapido
-            Clock.schedule_once(lambda dt: abrir_rapido(True, origem), 0.2)
+            from telas.hope import chamar_hope
+            Clock.schedule_once(lambda dt: chamar_hope(origem), 0.2)
         except Exception:
             pass
 
@@ -168,14 +170,15 @@ class HopeApp(App):
     def _tecla(self, win, tecla, scancode, codepoint, mods):
         # Ctrl+Espaço no PC = "Ei Hope"
         if tecla == 32 and "ctrl" in mods:
-            from telas.hope import abrir_rapido
-            abrir_rapido(True)
+            from telas.hope import chamar_hope
+            chamar_hope()
             return True
         # voltar do Android / Esc: fecha janela aberta ou volta ao início
         if tecla == 27:
             abertas = [w for w in Window.children if isinstance(w, ModalView)]
             if abertas:
-                abertas[0].dismiss()
+                fechar = getattr(abertas[0], "fechar", None)
+                (fechar or abertas[0].dismiss)()
                 return True
             if self.sm.current != "inicio":
                 self.ir("inicio")

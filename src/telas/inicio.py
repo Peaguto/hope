@@ -7,7 +7,7 @@ from kivy.uix.boxlayout import BoxLayout
 import db
 import ia
 from telas.base import Item, Tela, marcador
-from telas.hope import Orbe, abrir_rapido
+from telas.hope import Orbe, chamar_hope
 from telas.tarefas import item_tarefa
 from ui import C, DIAS_CURTOS, MESES, Barra, Btn, Card, br_data, btn, dinheiro, em, linha, lista_rolavel, texto
 
@@ -45,7 +45,7 @@ class TelaInicio(Tela):
         caixa_f.add_widget(texto("Fale com a Hope...", 15, "sub"))
         fale.add_widget(caixa_f)
         fale.bind(pos=lambda *_: setattr(caixa_f, "pos", fale.pos), size=lambda *_: setattr(caixa_f, "size", fale.size))
-        fale.bind(on_release=lambda *_: abrir_rapido(True))
+        fale.bind(on_release=lambda *_: chamar_hope())
         c.add_widget(fale)
 
         # resumo do dia pela IA
