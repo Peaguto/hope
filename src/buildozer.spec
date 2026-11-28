@@ -25,7 +25,7 @@ android.gradle_dependencies = ai.picovoice:porcupine-android:4.0.2,com.alphaceph
 # voz neural no celular (sherpa-onnx). O AAR é baixado no build (ver .github/workflows/apk.yml)
 android.add_aars = libs/sherpa-onnx.aar
 # o modelo de Gradle do p4a não procura AARs na pasta libs sem isto
-android.gradle_repositories = flatDir { dirs 'libs' }
+android.add_gradle_repositories = flatDir { dirs 'libs' }
 android.manifest.intent_filters = manifesto_extra.xml
 # uma única tela: o "Ei Hope" traz a Hope existente para frente em vez de abrir outra
 android.manifest.launch_mode = singleTask
