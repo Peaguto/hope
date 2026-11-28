@@ -51,6 +51,18 @@ jobs:
         working-directory: src
         run: yes | buildozer android debug
 
+      # o Gradle do python-for-android nem sempre usa ~/.android/debug.keystore;
+      # assinar de novo garante a mesma chave em toda versão (instala por cima, sem perder dados)
+      - name: Assinar com a chave fixa
+        working-directory: src
+        run: |
+          APKSIGNER=$(ls -d ~/.buildozer/android/platform/android-sdk/build-tools/*/ | sort -V | tail -1)apksigner
+          for apk in bin/*.apk; do
+            "$APKSIGNER" sign --ks ../assinatura/debug.keystore --ks-pass pass:android \
+              --ks-key-alias androiddebugkey --key-pass pass:android "$apk"
+            "$APKSIGNER" verify --print-certs "$apk" | grep -E "DN|SHA-256"
+          done
+
       - uses: actions/upload-artifact@v4
         with:
           name: hope-apk
