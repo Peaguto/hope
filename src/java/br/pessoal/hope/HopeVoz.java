@@ -153,7 +153,18 @@ public class HopeVoz {
     // ------------------------------------------------------------ falar
     /** voz = nome da voz ("" = padrão pt-BR); velocidade e tom: 1.0 = normal. */
     public static void falar(String texto, String voz, float velocidade, float tom) {
-        main.post(() -> {
+        // voz neural no celular (Supertonic): "supertonic:4" = estilo 5
+        if (voz != null && voz.startsWith("supertonic:") && HopeTts.pronto()) {
+            int sid = 4;
+            try {
+                sid = Integer.parseInt(voz.substring("supertonic:".length()));
+            } catch (Throwable ignored) {
+            }
+            if (tts != null) main.post(() -> tts.stop());
+            HopeTts.falar(texto, sid, velocidade, 6, HopeVoz::emitir);
+            return;
+        }
+        main.post(() ->
             if (tts == null || !ttsPronto) {
                 falaPendente = new String[]{texto, voz, String.valueOf(velocidade), String.valueOf(tom)};
                 return;
@@ -195,6 +206,7 @@ public class HopeVoz {
     }
 
     public static void calar() {
+        HopeTts.parar();
         main.post(() -> {
             falaPendente = null;
             if (tts != null) tts.stop();
@@ -202,7 +214,7 @@ public class HopeVoz {
     }
 
     public static boolean falando() {
-        return tts != null && tts.isSpeaking();
+        return HopeTts.falando() || (tts != null && tts.isSpeaking());
     }
 
     /** Vozes instaladas: "nome|idioma|qualidade|precisa_internet|instalada", uma por linha, pt primeiro. */

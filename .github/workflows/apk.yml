@@ -47,6 +47,14 @@ jobs:
           mkdir -p ~/.android
           cp assinatura/debug.keystore ~/.android/debug.keystore
 
+      # voz neural (sherpa-onnx): baixa o AAR e tira as partes x86 (emulador), que só inchariam o APK
+      - name: Biblioteca da voz neural
+        run: |
+          mkdir -p src/libs
+          curl -sSL -o src/libs/sherpa-onnx.aar             https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-static-link-onnxruntime-2.0.3.aar
+          zip -q -d src/libs/sherpa-onnx.aar 'jni/x86/*' 'jni/x86_64/*'
+          unzip -l src/libs/sherpa-onnx.aar | grep '\.so'
+
       - name: Compilar o APK
         working-directory: src
         run: yes | buildozer android debug

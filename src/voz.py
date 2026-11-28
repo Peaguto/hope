@@ -90,8 +90,47 @@ def parar_ouvir():
         HopeVoz.pararOuvir()
 
 
+VOZ_PADRAO = "supertonic:4"  # Supertonic 3, estilo 5 (feminina, grave e aveludada)
+ESTILOS_SUPERTONIC = {0: "Estilo 1 · feminina, suave", 1: "Estilo 2 · feminina, doce", 2: "Estilo 3 · feminina, grave",
+                      3: "Estilo 4 · feminina, limpa", 4: "Estilo 5 · feminina, grave e aveludada",
+                      5: "Estilo 6 · masculina", 6: "Estilo 7 · masculina, grave", 7: "Estilo 8 · masculina",
+                      8: "Estilo 9 · masculina", 9: "Estilo 10 · masculina, grave"}
+
+
 def config():
-    return (db.cfg("voz_nome", ""), float(db.cfg("voz_vel", "1.0") or 1.0), float(db.cfg("voz_tom", "1.0") or 1.0))
+    nome = db.cfg("voz_nome", VOZ_PADRAO)
+    return (nome, float(db.cfg("voz_vel", "1.0") or 1.0), float(db.cfg("voz_tom", "1.0") or 1.0))
+
+
+def eh_neural(nome=None):
+    nome = config()[0] if nome is None else nome
+    return bool(nome) and nome.startswith("supertonic:")
+
+
+def neural_estado():
+    """(estado, progresso%, detalhe). estado: ausente | baixando | instalando | carregando | pronto | erro | pc."""
+    if not ANDROID:
+        return ("pc", 0, "")
+    try:
+        e, p, d = (str(autoclass("br.pessoal.hope.HopeTts").estado()).split("|", 2) + ["", ""])[:3]
+        return (e, int(p or 0), d)
+    except Exception as ex:
+        return ("erro", 0, str(ex))
+
+
+def neural_preparar(so_wifi=False):
+    """Baixa (122 MB, uma vez) e carrega a voz neural. so_wifi: não baixa usando dados móveis."""
+    if not ANDROID:
+        return False
+    try:
+        T = autoclass("br.pessoal.hope.HopeTts")
+        ctx = PythonActivity.mActivity
+        if so_wifi and not T.instalado(ctx) and not T.wifi(ctx):
+            return False
+        T.preparar(ctx)
+        return True
+    except Exception:
+        return False
 
 
 def limpar_para_fala(texto):
@@ -117,7 +156,7 @@ def falar(texto, nome=None, velocidade=None, tom=None):
         HopeVoz.falar(texto, nome or "", float(velocidade), float(tom))
         return
     if sys.platform.startswith("win"):
-        _falar_windows(texto, nome, velocidade)
+        _falar_windows(texto, "" if eh_neural(nome) else nome, velocidade)
     else:
         Clock.schedule_once(lambda dt: _despachar("fim_fala", ""))
 
@@ -188,6 +227,9 @@ def vozes():
 
 def rotulo_voz(v, i=0):
     """Nome amigável: 'Português (Brasil) · voz 3 · alta qualidade · online'."""
+    if eh_neural(v["nome"]):
+        sid = int(v["nome"].split(":")[1])
+        return f"Hope neural · {ESTILOS_SUPERTONIC.get(sid, f'Estilo {sid + 1}')}"
     idiomas = {"pt-BR": "Português (Brasil)", "pt-PT": "Português (Portugal)", "en-US": "Inglês (EUA)",
                "es-ES": "Espanhol", "es-US": "Espanhol (EUA)"}
     idioma = idiomas.get(v["idioma"], v["idioma"])

@@ -81,12 +81,25 @@ class TelaAjustes(Tela):
         k.add_widget(btn((em("✔") + "  " if falar else "") + "Responder em voz alta no chat",
                          lambda: (db.set_cfg("falar", "0" if falar else "1"), self.atualizar()),
                          "pri" if falar else "card2", alt=40, tam=13))
-        nome_voz = db.cfg("voz_nome", "")
+        nome_voz = voz.config()[0]
         k.add_widget(texto("Voz", 12, "sub"))
         k.add_widget(btn((em("🗣️") + "  " + (voz.rotulo_voz({"nome": nome_voz, "idioma": "", "qualidade": 0,
                                                               "internet": False, "instalada": True})
                                                  if nome_voz else "Padrão do celular (português)")),
                          self.escolher_voz, "card2", alt=40, tam=13))
+        if voz.eh_neural(nome_voz) and acoes.ANDROID:
+            est, prog, det = voz.neural_estado()
+            msgs = {"pronto": "[color=#35C98A]Voz neural pronta (no celular, sem internet)[/color]",
+                    "baixando": f"Baixando a voz neural: {prog}% de 122 MB",
+                    "instalando": "Instalando a voz neural...", "carregando": "Carregando a voz neural...",
+                    "erro": f"[color=#FF5D6C]Não consegui preparar a voz: {det}[/color]",
+                    "ausente": "A voz neural ainda não foi baixada (122 MB, uma vez só). Enquanto isso, "
+                               "a Hope usa a voz do celular."}
+            k.add_widget(linha(texto(msgs.get(est, est), 12, "sub"), btn(em("🔄"), self.atualizar, larg=44, alt=32),
+                               altura=36))
+            if est in ("ausente", "erro"):
+                k.add_widget(btn(em("⬇️") + "  Baixar a voz neural agora", lambda: (voz.neural_preparar(),
+                                 Clock.schedule_once(lambda dt: self.atualizar(), 1)), "pri", alt=40, tam=13))
         for titulo, chave, opcoes in [
                 ("Velocidade", "voz_vel", [("0.8", "Devagar"), ("1.0", "Normal"), ("1.2", "Rápida"), ("1.4", "Bem rápida")]),
                 ("Tom", "voz_tom", [("0.85", "Mais grave"), ("1.0", "Normal"), ("1.15", "Mais agudo")])]:
@@ -340,26 +353,28 @@ class TelaAjustes(Tela):
         def carregar(dt):
             lista = voz.vozes()
             j.dismiss()
-            if not lista:
-                aviso("Nenhuma voz encontrada. No celular, instale vozes em Configurações › Idioma › "
-                      "Saída de texto para voz.", 5)
-                return
             pt = [v for v in lista if v["idioma"].lower().startswith("pt")]
             mostrar = pt or lista
+            # vozes neurais da Hope (no aparelho) primeiro; depois as do sistema
+            neurais = [{"nome": f"supertonic:{i}", "rotulo": voz.rotulo_voz({"nome": f"supertonic:{i}"})}
+                       for i in range(10)] if acoes.ANDROID else []
+            mostrar = neurais + mostrar
             rotulos = ["Padrão do celular (português)"] + [v["rotulo"] for v in mostrar]
             por_rotulo = {v["rotulo"]: v["nome"] for v in mostrar}
-            atual = db.cfg("voz_nome", "")
+            atual = voz.config()[0]
             atual_rot = next((v["rotulo"] for v in mostrar if v["nome"] == atual), rotulos[0])
 
             def salvar(v):
-                db.set_cfg("voz_nome", por_rotulo.get(v["voz"], ""))
+                escolhida = por_rotulo.get(v["voz"], "")
+                db.set_cfg("voz_nome", escolhida)
+                if voz.eh_neural(escolhida):
+                    voz.neural_preparar()
                 self.atualizar()
                 self.exemplo_voz()
-            formulario("Escolher a voz", [{"nome": "voz", "rotulo": f"{len(mostrar)} vozes em português"
-                                           if pt else "Vozes instaladas", "tipo": "escolha", "opcoes": rotulos,
+            formulario("Escolher a voz", [{"nome": "voz", "rotulo": "Vozes", "tipo": "escolha", "opcoes": rotulos,
                                            "valor": atual_rot}], salvar,
-                       extra=texto("\"online\" usa a internet e soa mais natural; \"baixar\" ainda precisa ser "
-                                   "instalada nas configurações de voz do celular.", 12, "sub"))
+                       extra=texto("\"Hope neural\" é a voz natural que roda no próprio celular, sem internet "
+                                   "(baixa 122 MB uma vez). As outras são as vozes do sistema.", 12, "sub"))
         Clock.schedule_once(carregar, 0.3)
 
     def testar_captura(self):

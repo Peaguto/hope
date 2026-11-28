@@ -15,6 +15,11 @@ if ! command -v buildozer >/dev/null && [ ! -x "$HOME/.venv_buildozer/bin/buildo
 fi
 export PATH="$HOME/.venv_buildozer/bin:$PATH"
 
+mkdir -p "$AQUI/src/libs"
+if [ ! -f "$AQUI/src/libs/sherpa-onnx.aar" ]; then
+  curl -sSL -o "$AQUI/src/libs/sherpa-onnx.aar"     https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-static-link-onnxruntime-2.0.3.aar
+  zip -q -d "$AQUI/src/libs/sherpa-onnx.aar" 'jni/x86/*' 'jni/x86_64/*'
+fi
 mkdir -p "$TRABALHO"
 rsync -a --delete --exclude .buildozer --exclude bin --exclude __pycache__ "$AQUI/src/" "$TRABALHO/"
 cd "$TRABALHO"
