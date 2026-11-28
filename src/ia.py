@@ -2,7 +2,9 @@
 nos seus dados (db.py) e no aparelho (acoes.py). Aprende com você guardando fatos na memória.
 """
 import json
+import socket
 import ssl
+import time
 import threading
 import urllib.error
 import urllib.request
@@ -67,7 +69,13 @@ def _req(caminho, corpo=None, timeout=90):
         if e.code == 429:
             raise ErroIA("Limite de uso da API atingido (429). Espere um pouco.")
         raise ErroIA(f"Erro {e.code} da API: {txt}")
+    except (TimeoutError, socket.timeout):
+        m = corpo.get("model") if corpo else modelo()
+        raise ErroIA(f"A NVIDIA demorou demais para responder com o modelo {m}. "
+                     "Toque em Testar, em Ajustes, para achar o modelo mais rápido agora.")
     except urllib.error.URLError as e:
+        if isinstance(e.reason, (TimeoutError, socket.timeout)):
+            raise ErroIA("A NVIDIA demorou demais para responder. Toque em Testar, em Ajustes.")
         raise ErroIA(f"Sem conexão com a NVIDIA: {e.reason}")
 
 
@@ -87,6 +95,40 @@ def trocar_modelo(atual):
             db.set_cfg("modelo", m)
             return m
     return None
+
+
+def testar_modelos(ao_progresso, ao_fim, limite=25):
+    """Testa os modelos preferidos que existem hoje, mede o tempo e escolhe o mais rápido.
+    ao_progresso(modelo, segundos ou None, erro); ao_fim(melhor ou None, erro_geral). Roda em thread."""
+    def rodar():
+        try:
+            existentes = set(listar_modelos())
+        except ErroIA as e:
+            ao_fim(None, str(e))
+            return
+        candidatos = [m for m in PREFERIDOS if m in existentes]
+        atual = modelo()
+        if atual in existentes and atual not in candidatos:
+            candidatos.insert(0, atual)
+        resultados = []
+        for m in candidatos:
+            corpo = {"model": m, "max_tokens": 32, "temperature": 0,
+                     "messages": [{"role": "user", "content": "Responda só com a palavra: ok"}]}
+            t0 = time.time()
+            try:
+                _req("/chat/completions", corpo, timeout=limite)
+                seg = time.time() - t0
+                resultados.append((seg, m))
+                ao_progresso(m, seg, None)
+            except ErroIA as e:
+                ao_progresso(m, None, str(e)[:80])
+        if not resultados:
+            ao_fim(None, "Nenhum modelo respondeu agora. A NVIDIA pode estar sobrecarregada; tente mais tarde.")
+            return
+        melhor = min(resultados)[1]
+        db.set_cfg("modelo", melhor)
+        ao_fim(melhor, None)
+    threading.Thread(target=rodar, daemon=True).start()
 
 
 def _chat(corpo):

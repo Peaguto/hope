@@ -223,13 +223,28 @@ class TelaAjustes(Tela):
         aviso("Salvo")
 
     def testar(self):
+        """Testa os modelos disponíveis hoje e deixa escolhido o mais rápido."""
         self.salvar_ia()
-        self.l_teste.text = "Testando..."
+        linhas = ["Testando os modelos (até ~25 s cada)..."]
+        self.l_teste.text = linhas[0]
 
-        def fim(r, e):
-            Clock.schedule_once(lambda dt: setattr(self.l_teste, "text",
-                                                   f"[color=#FF5D6C]{e}[/color]" if e else f"[color=#35C98A]Funcionou![/color] {r}"))
-        ia.pedir("Responda só: 'Oi! Tô pronta.'", fim)
+        def mostrar():
+            self.l_teste.text = "\n".join(linhas)
+
+        def progresso(m, seg, erro):
+            nome = m.split("/")[-1]
+            linhas.append(f"[color=#35C98A]{em('✔')} {nome}: {seg:.1f} s[/color]" if seg is not None
+                          else f"[color=#FF5D6C]{em('✖')} {nome}: {erro}[/color]")
+            Clock.schedule_once(lambda dt: mostrar())
+
+        def fim(melhor, erro):
+            if melhor:
+                linhas.append(f"[b]Escolhido: {melhor}[/b] (o mais rápido agora)")
+                Clock.schedule_once(lambda dt: setattr(self.c_modelo, "text", melhor))
+            else:
+                linhas.append(f"[color=#FF5D6C]{erro}[/color]")
+            Clock.schedule_once(lambda dt: mostrar())
+        ia.testar_modelos(progresso, fim)
 
     def escolher_modelo(self):
         self.salvar_ia()
