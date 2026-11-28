@@ -353,11 +353,11 @@ def aviso(msg, seg=2.2):
     """Toast discreto no rodapé."""
     l = Label(text=msg, markup=True, font_size=sp(14), color=C["texto"], size_hint=(None, None),
               halign="center", padding=(dp(16), dp(10)))
+    l.texture_update()  # texture_size já inclui o padding
+    largura = min(Window.width - dp(32), l.texture_size[0] + dp(2))
+    l.text_size = (largura, None)  # text_size também inclui o padding: não descontar de novo
     l.texture_update()
-    l.size = (min(Window.width - dp(32), l.texture_size[0] + dp(8)), l.texture_size[1])
-    l.text_size = (l.width - dp(32), None)
-    l.texture_update()
-    l.size = (l.width, l.texture_size[1] + dp(4))
+    l.size = (largura, l.texture_size[1])
     l.pos = ((Window.width - l.width) / 2, dp(96))
     with l.canvas.before:
         Color(*C["card2"])

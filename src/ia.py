@@ -13,7 +13,14 @@ import captura
 import db
 
 URL_BASE = "https://integrate.api.nvidia.com/v1"
-MODELO_PADRAO = "meta/llama-3.3-70b-instruct"
+# A NVIDIA aposenta modelos de tempos em tempos (o llama-3.3-70b saiu em 26/08/2026).
+# Ordem de preferência: rápidos e bons com ferramentas primeiro. Se o escolhido sumir,
+# a Hope troca sozinha para o primeiro desta lista que ainda existir.
+PREFERIDOS = ["z-ai/glm-5.3-flash", "moonshotai/kimi-k3.1-pro", "nvidia/nemotron-3.5-lightning-30b-a3b",
+              "mistralai/mistral-large-4-1t-a52b", "minimaxai/minimax-m3.1-flash",
+              "nvidia/nemotron-3-ultra-550b-a55b", "stepfun-ai/step-5-preview"]
+MODELO_PADRAO = PREFERIDOS[0]
+APOSENTADOS = {"meta/llama-3.3-70b-instruct"}
 DIAS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
 
 try:
@@ -27,12 +34,17 @@ class ErroIA(Exception):
     pass
 
 
+class ErroModelo(ErroIA):
+    """O modelo escolhido não existe mais na NVIDIA (404/410)."""
+
+
 def chave():
     return db.cfg("api_key", "").strip()
 
 
 def modelo():
-    return db.cfg("modelo", MODELO_PADRAO) or MODELO_PADRAO
+    m = db.cfg("modelo", MODELO_PADRAO) or MODELO_PADRAO
+    return MODELO_PADRAO if m in APOSENTADOS else m
 
 
 def _req(caminho, corpo=None, timeout=90):
@@ -49,8 +61,9 @@ def _req(caminho, corpo=None, timeout=90):
         txt = e.read().decode(errors="replace")[:400]
         if e.code == 401:
             raise ErroIA("A chave da API foi recusada (401). Confira em Ajustes.")
-        if e.code == 404:
-            raise ErroIA(f"Modelo não encontrado (404): {modelo()}. Escolha outro em Ajustes.")
+        if e.code in (404, 410) and caminho == "/chat/completions":
+            raise ErroModelo(f"O modelo {corpo.get('model') if corpo else modelo()} não está mais disponível "
+                             f"na NVIDIA ({e.code}).")
         if e.code == 429:
             raise ErroIA("Limite de uso da API atingido (429). Espere um pouco.")
         raise ErroIA(f"Erro {e.code} da API: {txt}")
@@ -61,6 +74,31 @@ def _req(caminho, corpo=None, timeout=90):
 def listar_modelos():
     r = _req("/models", timeout=30)
     return sorted(m["id"] for m in r.get("data", []))
+
+
+def trocar_modelo(atual):
+    """Escolhe o primeiro modelo preferido que ainda existe e salva. Devolve o novo ou None."""
+    try:
+        existentes = set(listar_modelos())
+    except ErroIA:
+        return None
+    for m in PREFERIDOS:
+        if m in existentes and m != atual:
+            db.set_cfg("modelo", m)
+            return m
+    return None
+
+
+def _chat(corpo):
+    """Chama a IA; se o modelo foi aposentado, troca sozinha e tenta de novo uma vez."""
+    try:
+        return _req("/chat/completions", corpo)
+    except ErroModelo as e:
+        novo = trocar_modelo(corpo.get("model"))
+        if not novo:
+            raise ErroIA(f"{e} Escolha outro modelo em Ajustes.")
+        corpo = dict(corpo, model=novo)
+        return _req("/chat/completions", corpo)
 
 
 # ---------------------------------------------------------------- ferramentas
@@ -341,7 +379,7 @@ def _conversar(texto, ao_acao, salvar, voz=False):
             corpo["tools"] = FERRAMENTAS
             corpo["tool_choice"] = "auto"
         try:
-            r = _req("/chat/completions", corpo)
+            r = _chat(corpo)
         except ErroIA as e:
             # alguns modelos não aceitam ferramentas: tenta de novo sem elas
             if usar_ferramentas and ("tool" in str(e).lower() or "400" in str(e)):
@@ -382,7 +420,7 @@ def pedir(texto, ao_terminar):
         try:
             corpo = {"model": modelo(), "temperature": 0.6, "max_tokens": 900,
                      "messages": [{"role": "system", "content": _sistema()}, {"role": "user", "content": texto}]}
-            r = _req("/chat/completions", corpo)
+            r = _chat(corpo)
             out = (r["choices"][0]["message"].get("content") or "").strip()
             if "</think>" in out:
                 out = out.split("</think>", 1)[1].strip()
