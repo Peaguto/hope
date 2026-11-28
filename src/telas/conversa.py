@@ -74,6 +74,7 @@ class ModoConversa(ModalView):
                          overlay_color=[0, 0, 0, 0], auto_dismiss=False, **kw)
         self.origem = origem
         self.estado = "parado"
+        self.parcial = ""
         self.silencios = 0
         self.ativo = True
         self.pc = not acoes.ANDROID
@@ -153,27 +154,49 @@ class ModoConversa(ModalView):
             self.entrada.focus = True
             return
         self.eu.text = ""
+        self.parcial = ""
         self._estado("ouvindo")
         voz.ouvir()
+
+    def _enviar_parcial(self, dt=None):
+        """Plano B: o reconhecedor mostrou o texto mas não entregou o final — usa o que você viu."""
+        if self.ativo and self.estado == "ouvindo" and self.parcial.strip():
+            print("[conversa] final não veio; usando o parcial")
+            voz.parar_ouvir()
+            self.silencios = 0
+            self.processar(self.parcial.strip())
 
     def evento(self, tipo, txt):
         if not self.ativo:
             return
+        if tipo != "nivel":
+            print(f"[conversa] evento={tipo} estado={self.estado} texto={txt[:60]!r}")
         if tipo == "nivel":
             try:
                 self.orbe.nivel = max(0.0, (float(txt) + 2) / 12)
             except ValueError:
                 pass
         elif tipo == "parcial" and self.estado == "ouvindo":
-            self.eu.text = txt
-        elif tipo == "final" and self.estado == "ouvindo":
             if txt.strip():
+                self.parcial = txt
+            self.eu.text = txt
+        elif tipo == "fim_voz" and self.estado == "ouvindo":
+            # você parou de falar: se o resultado final não chegar logo, envia o parcial
+            Clock.unschedule(self._enviar_parcial)
+            Clock.schedule_once(self._enviar_parcial, 2.5)
+        elif tipo == "final" and self.estado == "ouvindo":
+            Clock.unschedule(self._enviar_parcial)
+            texto_final = txt.strip() or self.parcial.strip()
+            if texto_final:
                 self.silencios = 0
-                self.processar(txt.strip())
+                self.processar(texto_final)
             else:
                 self._silencio()
         elif tipo == "erro" and self.estado == "ouvindo":
-            if txt in ("6", "7"):
+            Clock.unschedule(self._enviar_parcial)
+            if txt in ("6", "7") and self.parcial.strip():
+                self._enviar_parcial()  # "não entendi" depois de ter mostrado texto: envia o que apareceu
+            elif txt in ("6", "7"):
                 self._silencio()
             elif txt == "8":  # reconhecedor ocupado: tenta de novo já já
                 Clock.schedule_once(lambda dt: self.ouvir(), 0.6)

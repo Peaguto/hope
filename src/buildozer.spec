@@ -5,7 +5,7 @@ package.domain = br.pessoal
 source.dir = .
 source.include_exts = py,png,ttf,txt,json
 source.exclude_dirs = __pycache__,bin,.buildozer,java
-version = 0.3.2
+version = 0.4.0
 requirements = python3,kivy==2.3.1,filetype,pyjnius,android,certifi
 presplash.color = #0F1115
 orientation = portrait
@@ -21,7 +21,7 @@ android.permissions = INTERNET,ACCESS_NETWORK_STATE,RECORD_AUDIO,com.android.ala
 
 # código nativo (leitor de notificações, Ei Hope, assistente padrão)
 android.add_src = java
-android.gradle_dependencies = ai.picovoice:porcupine-android:4.0.2
+android.gradle_dependencies = ai.picovoice:porcupine-android:4.0.2,com.alphacephei:vosk-android:0.3.75
 android.manifest.intent_filters = manifesto_extra.xml
 # uma única tela: o "Ei Hope" traz a Hope existente para frente em vez de abrir outra
 android.manifest.launch_mode = singleTask

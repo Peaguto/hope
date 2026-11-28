@@ -37,7 +37,9 @@ def _despachar(tipo, texto):
         try:
             _destino(tipo, texto)
         except Exception:
-            pass
+            import traceback
+            print(f"[voz] erro tratando o evento {tipo}:")
+            traceback.print_exc()  # aparece no logcat (tag python)
 
 
 if ANDROID:

@@ -13,23 +13,37 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
 
+import org.json.JSONObject;
+import org.vosk.Model;
+import org.vosk.Recognizer;
+import org.vosk.android.RecognitionListener;
+import org.vosk.android.SpeechService;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import ai.picovoice.porcupine.Porcupine;
 import ai.picovoice.porcupine.PorcupineException;
 import ai.picovoice.porcupine.PorcupineManager;
 
 /**
- * "Ei Hope": serviço em primeiro plano que escuta a palavra de ativação com o Porcupine
- * (roda no aparelho, o áudio não sai do celular). Ao ouvir, abre a Hope por cima do que
- * estiver na tela, já com o assistente ouvindo.
+ * "Ei Hope": serviço em primeiro plano que escuta a frase de ativação, no próprio celular.
  *
- * Ações (Intent action): LIGAR (com extras chave/frase/sensibilidade), DESLIGAR, PAUSAR, RETOMAR.
+ * Dois motores:
+ *  - Vosk (padrão, livre, sem conta): reconhecedor de voz offline em português; a Hope abre quando
+ *    o que ele ouve bate com um dos "gatilhos" (a frase e as variações aprendidas na calibração).
+ *  - Porcupine (se houver AccessKey do Picovoice): detector dedicado, gasta menos bateria.
+ *
+ * Ações (Intent action): LIGAR, DESLIGAR, PAUSAR, RETOMAR.
  * Estado em SharedPreferences "hope_wake": estado = desligado | preparando | ouvindo | pausado | erro; msg.
  */
 public class HopeWakeService extends Service {
@@ -39,18 +53,27 @@ public class HopeWakeService extends Service {
     public static final String RETOMAR = "br.pessoal.hope.RETOMAR";
     static final String PREFS = "hope_wake";
     static final int ID = 1717;
-    // modelo de português da mesma versão (4.x) da biblioteca, fixado num commit
     static final String URL_MODELO_PT = "https://raw.githubusercontent.com/Picovoice/porcupine/"
             + "97b6ee6f353fc27132ab126497033eea91df416b/lib/common/porcupine_params_pt.pv";
+    static final String URL_VOSK_PT = "https://alphacephei.com/vosk/models/vosk-model-small-pt-0.3.zip";
+    static final String PASTA_VOSK = "vosk-model-small-pt-0.3";
 
-    private PorcupineManager porcupine;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable retomarSozinho = this::retomar;
     private boolean preparando = false;
+    private String motor = "";
+
+    // Porcupine
+    private PorcupineManager porcupine;
+    // Vosk
+    private Model voskModelo;
+    private SpeechService voskEscuta;
+    private long ultimaDeteccao = 0;
 
     // ------------------------------------------------------------ API para o Python
+    /** chave vazia = motor Vosk (livre, sem conta). */
     public static void ligar(Context ctx, String chave, String frase, float sensibilidade) {
-        prefs(ctx).edit().putString("chave", chave).putString("frase", frase)
+        prefs(ctx).edit().putString("chave", chave == null ? "" : chave.trim()).putString("frase", frase)
                 .putFloat("sens", sensibilidade).putBoolean("ativo", true).apply();
         Intent i = new Intent(ctx, HopeWakeService.class).setAction(LIGAR);
         if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
@@ -63,9 +86,8 @@ public class HopeWakeService extends Service {
             if (DESLIGAR.equals(acao)) ctx.stopService(new Intent(ctx, HopeWakeService.class));
             return;
         }
-        Intent i = new Intent(ctx, HopeWakeService.class).setAction(acao);
         try {
-            ctx.startService(i);
+            ctx.startService(new Intent(ctx, HopeWakeService.class).setAction(acao));
         } catch (Throwable ignored) {
         }
     }
@@ -77,6 +99,31 @@ public class HopeWakeService extends Service {
 
     public static boolean podeSobrepor(Context ctx) {
         return Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx);
+    }
+
+    /** Gatilhos do Vosk (um por linha), aprendidos na calibração. */
+    public static void definirGatilhos(Context ctx, String gatilhos) {
+        prefs(ctx).edit().putString("gatilhos", gatilhos == null ? "" : gatilhos).apply();
+    }
+
+    public static String gatilhos(Context ctx) {
+        return prefs(ctx).getString("gatilhos", "");
+    }
+
+    /** Calibração: enquanto ligada, o Vosk só anota o que ouve (não abre a Hope). */
+    public static void calibrar(Context ctx, boolean ligada) {
+        SharedPreferences.Editor e = prefs(ctx).edit().putBoolean("calibrando", ligada);
+        if (ligada) e.putString("calibracao", "");
+        e.apply();
+    }
+
+    public static String calibracao(Context ctx) {
+        return prefs(ctx).getString("calibracao", "");
+    }
+
+    /** O que o Vosk ouviu por último (para mostrar ao vivo na calibração). */
+    public static String ouvidoAgora(Context ctx) {
+        return prefs(ctx).getString("ouvido", "");
     }
 
     static SharedPreferences prefs(Context ctx) {
@@ -103,11 +150,14 @@ public class HopeWakeService extends Service {
         if (PAUSAR.equals(acao)) {
             pausar();
             main.removeCallbacks(retomarSozinho);
-            main.postDelayed(retomarSozinho, 60_000);  // se a Hope esquecer de retomar
+            main.postDelayed(retomarSozinho, 90_000);  // se a Hope esquecer de retomar
         } else if (RETOMAR.equals(acao)) {
             main.removeCallbacks(retomarSozinho);
             retomar();
         } else {
+            // LIGAR: se trocou de motor (colocou/tirou a chave), recomeça do zero
+            String desejado = prefs(this).getString("chave", "").isEmpty() ? "vosk" : "porcupine";
+            if (!desejado.equals(motor)) parar();
             preparar();
         }
         return START_STICKY;
@@ -122,7 +172,6 @@ public class HopeWakeService extends Service {
                 startForeground(ID, n);
             }
         } catch (Throwable e) {
-            // Android 14 não deixa ligar o microfone com o app em segundo plano
             status("erro", "Abra a Hope para religar o \"Ei Hope\".");
         }
     }
@@ -158,89 +207,161 @@ public class HopeWakeService extends Service {
         }
     }
 
-    // ------------------------------------------------------------ Porcupine
+    // ------------------------------------------------------------ preparo
     private void preparar() {
-        if (porcupine != null || preparando) {
+        if ((porcupine != null || voskModelo != null) || preparando) {
             retomar();
             return;
         }
         preparando = true;
         status("preparando", "");
+        final boolean usarPorcupine = !prefs(this).getString("chave", "").isEmpty();
         new Thread(() -> {
             try {
-                SharedPreferences p = prefs(this);
-                String chave = p.getString("chave", "");
-                String frase = p.getString("frase", "ei hope").trim().toLowerCase();
-                float sens = p.getFloat("sens", 0.6f);
-                if (chave.isEmpty()) throw new Exception("Falta a AccessKey do Picovoice (Ajustes da Hope).");
-
-                File modelo = new File(getFilesDir(), "porcupine_params_pt.pv");
-                if (!modelo.exists() || modelo.length() < 1000) {
-                    status("preparando", "baixando o modelo em português");
-                    baixar(URL_MODELO_PT, modelo);
-                }
-                // a palavra é treinada uma vez por frase e guardada
-                File palavra = new File(getFilesDir(), "ei_hope_" + frase.hashCode() + ".ppn");
-                if (!palavra.exists()) {
-                    status("preparando", "treinando \"" + frase + "\"");
-                    Porcupine.trainWakeWordFromPhrase(chave, palavra.getAbsolutePath(), "pt", frase);
-                }
-                PorcupineManager m = new PorcupineManager.Builder()
-                        .setAccessKey(chave)
-                        .setKeywordPath(palavra.getAbsolutePath())
-                        .setModelPath(modelo.getAbsolutePath())
-                        .setSensitivity(sens)
-                        .setErrorCallback(e -> status("erro", "Erro no Ei Hope: " + e.getMessage()))
-                        .build(getApplicationContext(), i -> main.post(this::ouviu));
+                if (usarPorcupine) prepararPorcupine();
+                else prepararVosk();
                 main.post(() -> {
-                    porcupine = m;
                     preparando = false;
                     retomar();
                 });
             } catch (Throwable e) {
                 preparando = false;
-                String msg = e.getMessage() == null ? e.toString() : e.getMessage();
-                String tipo = e.getClass().getSimpleName();
-                if (tipo.startsWith("PorcupineActivation") || tipo.equals("PorcupineKeyException")) {
-                    msg = "O Picovoice recusou a AccessKey (ou o limite do plano grátis acabou). Confira em Ajustes.";
-                } else if (tipo.equals("PorcupineIOException")) {
-                    msg = "Sem internet para preparar o Ei Hope. Tente de novo.";
-                }
-                status("erro", msg);
+                status("erro", mensagemErro(e));
             }
         }).start();
+    }
+
+    private String mensagemErro(Throwable e) {
+        String msg = e.getMessage() == null ? e.toString() : e.getMessage();
+        String tipo = e.getClass().getSimpleName();
+        if (tipo.startsWith("PorcupineActivation") || tipo.equals("PorcupineKeyException")) {
+            return "O Picovoice recusou a AccessKey. Apague a chave em Ajustes para usar o motor livre.";
+        }
+        if (tipo.contains("IOException") || tipo.contains("UnknownHost") || tipo.contains("Timeout")) {
+            return "Sem internet para baixar o modelo de voz. Tente de novo com internet.";
+        }
+        return msg;
+    }
+
+    private void prepararPorcupine() throws Exception {
+        SharedPreferences p = prefs(this);
+        String chave = p.getString("chave", "");
+        String frase = p.getString("frase", "ei hope").trim().toLowerCase();
+        float sens = p.getFloat("sens", 0.6f);
+        File modelo = new File(getFilesDir(), "porcupine_params_pt.pv");
+        if (!modelo.exists() || modelo.length() < 1000) {
+            status("preparando", "baixando o modelo em português");
+            baixar(URL_MODELO_PT, modelo);
+        }
+        File palavra = new File(getFilesDir(), "ei_hope_" + frase.hashCode() + ".ppn");
+        if (!palavra.exists()) {
+            status("preparando", "treinando \"" + frase + "\"");
+            Porcupine.trainWakeWordFromPhrase(chave, palavra.getAbsolutePath(), "pt", frase);
+        }
+        porcupine = new PorcupineManager.Builder()
+                .setAccessKey(chave)
+                .setKeywordPath(palavra.getAbsolutePath())
+                .setModelPath(modelo.getAbsolutePath())
+                .setSensitivity(sens)
+                .setErrorCallback(e -> status("erro", "Erro no Ei Hope: " + e.getMessage()))
+                .build(getApplicationContext(), i -> main.post(this::ouviu));
+        motor = "porcupine";
+    }
+
+    private void prepararVosk() throws Exception {
+        File pasta = new File(new File(getFilesDir(), "vosk"), PASTA_VOSK);
+        if (!new File(pasta, "am").exists()) {
+            status("preparando", "baixando o modelo de voz (31 MB, só na 1ª vez)");
+            File zip = new File(getFilesDir(), "vosk_pt.zip");
+            baixar(URL_VOSK_PT, zip);
+            status("preparando", "instalando o modelo de voz");
+            descompactar(zip, new File(getFilesDir(), "vosk"));
+            zip.delete();
+        }
+        voskModelo = new Model(pasta.getAbsolutePath());
+        motor = "vosk";
     }
 
     private static void baixar(String url, File destino) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(20000);
         c.setReadTimeout(60000);
-        if (c.getResponseCode() != 200) throw new Exception("não consegui baixar o modelo (" + c.getResponseCode() + ")");
+        c.setInstanceFollowRedirects(true);
+        if (c.getResponseCode() != 200) throw new java.io.IOException("download falhou (" + c.getResponseCode() + ")");
         File tmp = new File(destino.getPath() + ".tmp");
         try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
-            byte[] buf = new byte[16384];
+            byte[] buf = new byte[65536];
             int n;
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
         }
-        if (!tmp.renameTo(destino)) throw new Exception("não consegui salvar o modelo");
+        if (!tmp.renameTo(destino)) throw new java.io.IOException("não consegui salvar o download");
     }
 
+    private static void descompactar(File zip, File destino) throws Exception {
+        String base = destino.getCanonicalPath() + File.separator;
+        try (ZipInputStream z = new ZipInputStream(new java.io.FileInputStream(zip))) {
+            ZipEntry e;
+            byte[] buf = new byte[65536];
+            while ((e = z.getNextEntry()) != null) {
+                File f = new File(destino, e.getName());
+                if (!f.getCanonicalPath().startsWith(base)) continue;  // segurança: nada fora da pasta
+                if (e.isDirectory()) {
+                    f.mkdirs();
+                    continue;
+                }
+                f.getParentFile().mkdirs();
+                try (OutputStream out = new FileOutputStream(f)) {
+                    int n;
+                    while ((n = z.read(buf)) > 0) out.write(buf, 0, n);
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ ouvir / pausar
     private void retomar() {
-        if (porcupine == null) return;
-        try {
-            porcupine.start();
-            status("ouvindo", "");
-        } catch (PorcupineException e) {
-            status("erro", "Não consegui usar o microfone: " + e.getMessage());
+        if ("porcupine".equals(motor) && porcupine != null) {
+            try {
+                porcupine.start();
+                status("ouvindo", "");
+            } catch (PorcupineException e) {
+                status("erro", "Não consegui usar o microfone: " + e.getMessage());
+            }
+        } else if ("vosk".equals(motor) && voskModelo != null) {
+            if (voskEscuta != null) return;
+            try {
+                Recognizer r = new Recognizer(voskModelo, 16000.0f);
+                voskEscuta = new SpeechService(r, 16000.0f);
+                voskEscuta.startListening(ouvinteVosk);
+                status("ouvindo", "");
+            } catch (Throwable e) {
+                voskEscuta = null;
+                status("erro", "Microfone ocupado; tento de novo em instantes.");
+                main.removeCallbacks(retomarSozinho);
+                main.postDelayed(retomarSozinho, 10_000);
+            }
         }
     }
 
     private void pausar() {
-        if (porcupine == null) return;
-        try {
-            porcupine.stop();
-            status("pausado", "");
-        } catch (PorcupineException ignored) {
+        if ("porcupine".equals(motor) && porcupine != null) {
+            try {
+                porcupine.stop();
+            } catch (PorcupineException ignored) {
+            }
+        }
+        pararVosk();
+        if (porcupine != null || voskModelo != null) status("pausado", "");
+    }
+
+    private void pararVosk() {
+        if (voskEscuta != null) {
+            try {
+                voskEscuta.stop();
+                voskEscuta.shutdown();
+            } catch (Throwable ignored) {
+            }
+            voskEscuta = null;  // solta o microfone para a conversa usar
         }
     }
 
@@ -254,20 +375,93 @@ public class HopeWakeService extends Service {
             porcupine.delete();
             porcupine = null;
         }
+        pararVosk();
+        if (voskModelo != null) {
+            voskModelo.close();
+            voskModelo = null;
+        }
+        motor = "";
+    }
+
+    // ------------------------------------------------------------ Vosk: confere a frase
+    private final RecognitionListener ouvinteVosk = new RecognitionListener() {
+        @Override public void onPartialResult(String hyp) { analisar(campo(hyp, "partial"), false); }
+        @Override public void onResult(String hyp) { analisar(campo(hyp, "text"), true); }
+        @Override public void onFinalResult(String hyp) { analisar(campo(hyp, "text"), true); }
+        @Override public void onError(Exception e) {
+            pararVosk();
+            status("erro", "Erro no reconhecimento: " + e.getMessage());
+            main.postDelayed(retomarSozinho, 5_000);
+        }
+        @Override public void onTimeout() { }
+    };
+
+    private static String campo(String json, String nome) {
+        try {
+            return new JSONObject(json).optString(nome, "");
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    static String normalizar(String s) {
+        String n = Normalizer.normalize(s == null ? "" : s.toLowerCase(), Normalizer.Form.NFD);
+        n = n.replaceAll("\\p{M}", "").replaceAll("[^a-z0-9 ]", " ").replaceAll("\\s+", " ").trim();
+        return n;
+    }
+
+    private List<String> listaGatilhos() {
+        SharedPreferences p = prefs(this);
+        List<String> l = new ArrayList<>();
+        for (String g : (p.getString("gatilhos", "") + "\n" + p.getString("frase", "ei hope")).split("\n")) {
+            String n = normalizar(g);
+            if (n.length() >= 3 && !l.contains(n)) l.add(n);
+        }
+        if (p.getString("gatilhos", "").trim().isEmpty()) {
+            // sem calibração: jeitos comuns de o reconhecedor em português escrever "ei hope"
+            for (String v : new String[]{"ei hope", "hey hope", "ei rope", "ei roupa", "ei rop", "ei hop",
+                    "ei ope", "e rope", "ai rope", "ei roupe", "ei houpe"}) {
+                if (!l.contains(v)) l.add(v);
+            }
+        }
+        return l;
+    }
+
+    private void analisar(String texto, boolean fim) {
+        String t = normalizar(texto);
+        if (t.isEmpty()) return;
+        SharedPreferences p = prefs(this);
+        p.edit().putString("ouvido", t).apply();
+        if (p.getBoolean("calibrando", false)) {
+            if (fim) {
+                String atual = p.getString("calibracao", "");
+                p.edit().putString("calibracao", atual.isEmpty() ? t : atual + "\n" + t).apply();
+            }
+            return;
+        }
+        String comEspacos = " " + t + " ";
+        for (String g : listaGatilhos()) {
+            if (comEspacos.contains(" " + g + " ")) {
+                long agora = System.currentTimeMillis();
+                if (agora - ultimaDeteccao < 4000) return;
+                ultimaDeteccao = agora;
+                main.post(this::ouviu);
+                return;
+            }
+        }
     }
 
     /** Ouviu "Ei Hope": libera o microfone e abre a Hope por cima, já ouvindo. */
     private void ouviu() {
         pausar();
         main.removeCallbacks(retomarSozinho);
-        main.postDelayed(retomarSozinho, 60_000);
+        main.postDelayed(retomarSozinho, 90_000);
         Intent i = new Intent(this, org.kivy.android.PythonActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP
                 | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
         i.putExtra("hope_ouvir", true);
         i.putExtra("hope_origem", "ei_hope");
         try {
-            // abrir por cima de outro app exige "Sobrepor a outros apps" liberado
             startActivity(i);
         } catch (Throwable e) {
             Avisos.notificar(this, "Ei Hope", "Toque aqui para falar com a Hope");

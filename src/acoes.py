@@ -286,15 +286,33 @@ def ouvir(callback, ao_parcial=None):
 
     import voz
     if voz.pode_ouvir():
+        from kivy.clock import Clock
+        estado = {"parcial": "", "feito": False}
+
+        def terminar(texto):
+            if estado["feito"]:
+                return
+            estado["feito"] = True
+            Clock.unschedule(plano_b)
+            voz.ao_evento(None)
+            depois(texto or None)
+
+        def plano_b(dt=None):  # o final não veio: usa o texto que apareceu enquanto falava
+            voz.parar_ouvir()
+            terminar(estado["parcial"].strip())
+
         def evento(tipo, texto):
-            if tipo == "parcial" and ao_parcial:
-                ao_parcial(texto)
+            if tipo == "parcial":
+                if texto.strip():
+                    estado["parcial"] = texto
+                if ao_parcial:
+                    ao_parcial(texto)
+            elif tipo == "fim_voz":
+                Clock.schedule_once(plano_b, 2.5)
             elif tipo == "final":
-                voz.ao_evento(None)
-                depois(texto or None)
+                terminar(texto.strip() or estado["parcial"].strip())
             elif tipo == "erro":
-                voz.ao_evento(None)
-                depois(None)
+                terminar(estado["parcial"].strip() if texto in ("6", "7") else "")
         voz.ao_evento(evento)
         voz.ouvir()
         return
@@ -366,6 +384,47 @@ def ei_hope_pausar():
 
 def ei_hope_retomar():
     _wake_cmd("RETOMAR")
+
+
+def ei_hope_calibrar(ligada):
+    """Liga/desliga a calibração: o Vosk anota como ouve a sua voz, sem abrir a Hope."""
+    if ANDROID:
+        try:
+            _wake().calibrar(_ctx(), bool(ligada))
+        except Exception:
+            pass
+
+
+def ei_hope_calibracao():
+    """Frases que o Vosk ouviu durante a calibração (lista)."""
+    if not ANDROID:
+        return []
+    try:
+        return [l for l in str(_wake().calibracao(_ctx()) or "").splitlines() if l.strip()]
+    except Exception:
+        return []
+
+
+def ei_hope_ouvido():
+    """O que o Vosk está ouvindo agora (para mostrar ao vivo)."""
+    if not ANDROID:
+        return ""
+    try:
+        return str(_wake().ouvidoAgora(_ctx()) or "")
+    except Exception:
+        return ""
+
+
+def ei_hope_gatilhos(novos=None):
+    """Lê (ou define, com uma lista) as frases que ativam a Hope no motor livre."""
+    if not ANDROID:
+        return []
+    try:
+        if novos is not None:
+            _wake().definirGatilhos(_ctx(), "\n".join(novos))
+        return [l for l in str(_wake().gatilhos(_ctx()) or "").splitlines() if l.strip()]
+    except Exception:
+        return []
 
 
 def ei_hope_estado():
