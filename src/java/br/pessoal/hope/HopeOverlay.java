@@ -481,7 +481,8 @@ public class HopeOverlay {
                 break;
             case "parcial":
                 if ("ouvindo".equals(estado)) {
-                    if (!txt.trim().isEmpty()) parcial = txt;
+                    if (txt.trim().isEmpty()) break;  // parcial vazio não apaga a mensagem
+                    parcial = txt;
                     if (eu != null) eu.setText(txt);
                     if (legenda != null) {
                         legenda.setTextColor(SUB);
