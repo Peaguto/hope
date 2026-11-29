@@ -4,8 +4,8 @@ package.name = hope
 package.domain = br.pessoal
 source.dir = .
 source.include_exts = py,png,ttf,txt,json
-source.exclude_dirs = __pycache__,bin,.buildozer,java,libs
-version = 0.6.6
+source.exclude_dirs = __pycache__,bin,.buildozer,java,libs,res
+version = 0.7.0
 requirements = python3,kivy==2.3.1,filetype,pyjnius,android,certifi
 presplash.color = #0F1115
 orientation = portrait
@@ -17,11 +17,13 @@ services = Captura:servico_captura.py,Cerebro:servico_cerebro.py
 # INTERNET: IA da NVIDIA e Picovoice · RECORD_AUDIO: voz e "Ei Hope" · SET_ALARM: despertador/timer
 # QUERY_ALL_PACKAGES: achar apps pelo nome · SYSTEM_ALERT_WINDOW: abrir a Hope por cima de outros apps
 # FOREGROUND_SERVICE(_MICROPHONE): "Ei Hope" ouvindo com o app fechado
-android.permissions = INTERNET,ACCESS_NETWORK_STATE,RECORD_AUDIO,com.android.alarm.permission.SET_ALARM,QUERY_ALL_PACKAGES,POST_NOTIFICATIONS,FOREGROUND_SERVICE,FOREGROUND_SERVICE_MICROPHONE,SYSTEM_ALERT_WINDOW,WAKE_LOCK,REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,WRITE_EXTERNAL_STORAGE,VIBRATE
+android.permissions = INTERNET,ACCESS_NETWORK_STATE,RECORD_AUDIO,com.android.alarm.permission.SET_ALARM,QUERY_ALL_PACKAGES,POST_NOTIFICATIONS,FOREGROUND_SERVICE,FOREGROUND_SERVICE_MICROPHONE,SYSTEM_ALERT_WINDOW,WAKE_LOCK,REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,WRITE_EXTERNAL_STORAGE,VIBRATE,RECEIVE_BOOT_COMPLETED,USE_EXACT_ALARM
 
 # código nativo (leitor de notificações, Ei Hope, assistente padrão)
 android.add_src = java
-android.gradle_dependencies = ai.picovoice:porcupine-android:4.0.2,com.alphacephei:vosk-android:0.3.75,org.jetbrains.kotlin:kotlin-stdlib:1.9.24,org.apache.commons:commons-compress:1.27.1
+# serviço de acessibilidade (res/xml/hope_olhos.xml) e o texto dele
+android.add_resources = res
+android.gradle_dependencies = ai.picovoice:porcupine-android:4.0.2,com.alphacephei:vosk-android:0.3.75,org.jetbrains.kotlin:kotlin-stdlib:1.9.24,org.apache.commons:commons-compress:1.27.1,com.google.mediapipe:tasks-genai:0.10.21
 # voz neural no celular (sherpa-onnx). O AAR é baixado no build (ver .github/workflows/apk.yml)
 android.add_aars = libs/sherpa-onnx.aar
 # o modelo de Gradle do p4a não procura AARs na pasta libs sem isto

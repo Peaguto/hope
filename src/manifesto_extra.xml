@@ -19,6 +19,29 @@
                  android:exported="false"
                  android:foregroundServiceType="microphone" />
 
+        <!-- lembretes de tarefas/compromissos e falas da Hope por conta própria (só a própria Hope dispara) -->
+        <receiver android:name="br.pessoal.hope.HopeLembretes" android:exported="false" />
+
+        <!-- refaz os alarmes dos lembretes quando o celular liga -->
+        <receiver android:name="br.pessoal.hope.HopeBoot" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- "Ver a tela": a Hope lê e mexe nos apps que você permitir -->
+        <service android:name="br.pessoal.hope.HopeOlhos"
+                 android:label="Hope: ver a tela e mexer em apps"
+                 android:exported="true"
+                 android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice"
+                       android:resource="@xml/hope_olhos" />
+        </service>
+
         <!-- assistente padrão do Android (segurar home/ligar) -->
         <!-- taskAffinity vazio: roda numa tarefa própria, sem trazer a tela da Hope para a frente -->
         <activity android:name="br.pessoal.hope.AssistActivity"
