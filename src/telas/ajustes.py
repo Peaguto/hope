@@ -37,7 +37,7 @@ class TelaAjustes(Tela):
         self.sv, self.caixa = lista_rolavel(12)
         self.corpo.add_widget(self.sv)
         self.l_voz_neural = self.l_ei_estado = self.l_ei_msg = None
-        self.l_ctx = self.l_olhos = self.l_local = None
+        self.l_ctx = self.l_olhos = self.l_local = self.l_ei_ouvido = None
         self.permissoes = []
         self._estado_voz = None
         self._estado_local = None
@@ -64,6 +64,9 @@ class TelaAjustes(Tela):
             if est != self._estado_local and not self._digitando():
                 self.atualizar()
                 return
+        if self.l_ei_ouvido is not None:
+            o = acoes.ei_hope_ouvido()
+            self.l_ei_ouvido.text = ("Último: " + o) if o else ""
         if self.l_ctx is not None:
             self.l_ctx.text = acoes.contexto_resumo()
         if self.l_olhos is not None:
@@ -247,9 +250,11 @@ class TelaAjustes(Tela):
         k.add_widget(self.l_ei_estado)  # os dois se atualizam sozinhos (ver _tique)
         k.add_widget(self.l_ei_msg)
         self._mostrar_estado_ei()
-        k.add_widget(texto("A frase é reconhecida no próprio celular (o áudio não sai do aparelho). Funciona sem "
-                           "conta nenhuma, pelo motor livre Vosk; na 1ª vez ele baixa o modelo de voz em português "
-                           "(31 MB, precisa de internet). Depois, toque em \"Calibrar com a minha voz\".", 12, "sub"))
+        self.l_ei_ouvido = texto("", 12, "verde")
+        k.add_widget(self.l_ei_ouvido)
+        k.add_widget(texto("Tudo no próprio celular, grátis e sem conta: um detector que procura só a sua frase de "
+                           "chamada e confere se é a sua voz falando. Na 1ª vez baixa 45 MB (detector + "
+                           "reconhecedor de voz). Depois cadastre a sua voz com 3 frases.", 12, "sub"))
         ligado = db.cfg("ei_hope", "0") == "1"
         sens_atual = db.cfg("ei_hope_sens", "0.6")
 
@@ -258,20 +263,44 @@ class TelaAjustes(Tela):
             if db.cfg("ei_hope", "0") == "1":
                 acoes.ei_hope_ligar(db.cfg("picovoice_key", ""), db.cfg("ei_hope_frase", "ei hope"), float(sens_atual))
 
-        self._campo(k, "Frase de ativação. Recomendado: \"ei hope\" (só \"hope\" dispara também quando você "
-                       "fala \"roupa\" numa conversa)", db.cfg("ei_hope_frase", "ei hope"),
+        self._campo(k, "Frase de chamada: a que você quiser (melhor com duas palavras, como \"ei hope\"). Se mudar, "
+                       "cadastre a voz de novo", db.cfg("ei_hope_frase", "ei hope"),
                     lambda v: (db.set_cfg("ei_hope_frase", v.lower() or "ei hope"), religar()))
-        gat = acoes.ei_hope_gatilhos()
-        if gat:
-            k.add_widget(texto("Aprendido com a sua voz: " + ", ".join(f"\"{g}\"" for g in gat[:6]), 12, "verde"))
-        if acoes.ANDROID:
-            k.add_widget(linha(btn(em("🎯") + "  Calibrar com a minha voz", self.calibrar_ei_hope, alt=38, tam=12),
-                               btn("Esquecer", lambda: (acoes.ei_hope_gatilhos([]), self.atualizar()), alt=38, tam=12,
-                                   larg=90), altura=38))
+        cad = acoes.cadastro_resumo()
+        frase_atual = db.cfg("ei_hope_frase", "ei hope")
+        import unicodedata
+
+        def _norm(t):
+            t = unicodedata.normalize("NFD", t.lower())
+            return " ".join("".join(ch if ch.isalpha() or ch == " " else " " for ch in t
+                                    if unicodedata.category(ch) != "Mn").split())
+        if cad and _norm(cad["frase"]) == _norm(frase_atual):
+            cor = "verde" if cad["qualidade"] == "boa" else "sub"
+            k.add_widget(texto(f"{em('✔')} Voz cadastrada: achei a chamada em {cad['acertos']} de 3 frases. Jeitos "
+                               f"de falar que bateram com você: {cad['jeitos']}." +
+                               ("" if cad["qualidade"] == "boa" else " Ficou fraco: refaça mais perto do celular."),
+                               12, cor))
+            k.add_widget(linha(btn(em("🎙️") + "  Refazer o cadastro", self.cadastrar_voz, alt=38, tam=12),
+                               btn("Apagar", lambda: confirmar("Apagar o cadastro da sua voz?", lambda: (
+                                   acoes.cadastro_apagar(), religar(), self.atualizar()), "Apagar", True),
+                                   alt=38, tam=12, larg=90), altura=38))
+        else:
+            if cad:
+                k.add_widget(texto("A frase mudou desde o último cadastro: cadastre de novo.", 12, "sub"))
+            k.add_widget(btn(em("🎙️") + "  Cadastrar minha voz (3 frases)", self.cadastrar_voz, "pri", alt=42,
+                             tam=13))
+        sens = acoes._prefs_wake("kws_sens", "normal")
+        self._opcoes(k, "Sensibilidade do detector", sens,
+                     [("menos", "Menos disparos"), ("normal", "Normal"), ("mais", "Mais fácil")],
+                     lambda v: (acoes.ei_hope_sensibilidade(v), religar()))
+        conf = acoes._prefs_wake("voz_conferir", "normal")
+        self._opcoes(k, "Conferir se é a sua voz", conf,
+                     [("rigido", "Rígido"), ("normal", "Normal"), ("leve", "Leve"), ("desligado", "Qualquer voz")],
+                     lambda v: (acoes.ei_hope_conferir_voz(v), religar()))
         # Picovoice: opcional, para quem tiver a chave (gasta menos bateria)
         self._campo(k, "Opcional: AccessKey do Picovoice (deixe vazio para usar o motor livre)",
                     db.cfg("picovoice_key", ""), lambda v: (db.set_cfg("picovoice_key", v), religar()),
-                    password=True, dica="vazio = motor livre (Vosk)")
+                    password=True, dica="vazio = motor livre (no celular)")
 
         def alterna():
             if ligado:
@@ -579,57 +608,124 @@ class TelaAjustes(Tela):
         import threading
         threading.Thread(target=fim, daemon=True).start()
 
-    # ---------------------------------------------------------- Ei Hope: calibração
-    def calibrar_ei_hope(self):
-        """Você fala a frase 3 vezes; a Hope anota como o reconhecedor livre ouve a sua voz."""
-        estado, _ = acoes.ei_hope_estado()
-        if estado not in ("ouvindo", "pausado"):
-            aviso("Ligue o \"Ei Hope\" primeiro e espere o estado ficar \"ouvindo\".", 4)
-            return
+    # ---------------------------------------------------------- Ei Hope: cadastro da voz
+    def cadastrar_voz(self):
+        """Como o Voice Match do Google: você fala 3 frases completas começando pela chamada."""
+        import threading
         frase = db.cfg("ei_hope_frase", "ei hope")
-        j = Janela("Calibrar o \"Ei Hope\"")
+        f = frase.title()
+        frases = [f"{f}, qual é a minha agenda de hoje?", f"{f}, me lembra de beber água daqui a uma hora.",
+                  f"{f}, quanto eu gastei esse mês?"]
+        j = Janela("Cadastrar a sua voz")
         j.auto_dismiss = False
-        guia = texto(f"Fale \"{frase}\" 3 vezes, com uma pausa de 2 segundos entre cada.", 15)
-        ao_vivo = texto("Ouvindo...", 14, "sub")
-        lista = texto("", 14, "verde")
+        guia = texto("Toque em Gravar e leia a frase em voz alta, do seu jeito normal, a um palmo do celular. "
+                     "A gravação para sozinha quando você termina.", 13, "sub")
+        passo = texto("", 13, "sub")
+        frase_l = texto("", 19, negrito=True)
+        barra = texto("", 15, "verde")
+        status = texto("", 13)
         j.card.add_widget(guia)
-        j.card.add_widget(ao_vivo)
-        j.card.add_widget(lista)
-        acoes.ei_hope_retomar()
-        acoes.ei_hope_calibrar(True)
-        estado_cal = {"t": 0}
+        j.card.add_widget(passo)
+        j.card.add_widget(frase_l)
+        j.card.add_widget(barra)
+        j.card.add_widget(status)
+        estado = {"i": 0, "gravando": False, "fim": False}
+        ligado = db.cfg("ei_hope", "0") == "1"
+        acoes.ei_hope_pausar()  # libera o microfone
 
-        def concluir(*_):
-            Clock.unschedule(atualizar)
-            acoes.ei_hope_calibrar(False)
-            ouvidos = acoes.ei_hope_calibracao()
-            j.dismiss()
-            # guarda só o que parece a frase (ignora tosses e frases longas)
-            bons = []
-            for o in ouvidos:
-                palavras = o.split()
-                if 1 <= len(palavras) <= 4 and o not in bons:
-                    bons.append(o)
-            if not bons:
-                aviso("Não ouvi a frase. Tente de novo mais perto do celular.", 4)
+        def mostrar():
+            i = estado["i"]
+            if i < 3:
+                passo.text = f"Frase {i + 1} de 3"
+                frase_l.text = f"\u201c{frases[i]}\u201d"
+                b_gravar.text = "Gravar" if not estado["gravando"] else "Ouvindo..."
+
+        def medidor(dt):
+            if estado["gravando"]:
+                n = acoes.microfone_nivel()
+                barra.text = "▮" * max(1, int(n * 24))
+            elif estado["fim"]:
+                barra.text = acoes.cadastro_progresso()
+            else:
+                barra.text = ""
+
+        def gravar():
+            if estado["gravando"] or estado["i"] >= 3:
                 return
-            acoes.ei_hope_gatilhos(bons)
-            aviso("Aprendi: " + ", ".join(f"\"{b}\"" for b in bons), 5)
+            estado["gravando"] = True
+            status.text = "Pode falar..."
+            mostrar()
+            acoes.ei_hope_pausar()  # renova a pausa (o serviço retomaria sozinho em 90 s)
+
+            def rodar():
+                ok, msg = acoes.cadastro_gravar(estado["i"] + 1)
+
+                def ui(dt):
+                    estado["gravando"] = False
+                    if ok:
+                        status.text = f"[color=#35C98A]{em('✔')} Frase {estado['i'] + 1} gravada ({msg} s)[/color]"
+                        estado["i"] += 1
+                    else:
+                        status.text = f"[color=#FF5D6C]{msg}[/color] Tente de novo."
+                    if estado["i"] >= 3:
+                        calibrar()
+                    else:
+                        mostrar()
+                Clock.schedule_once(ui)
+            threading.Thread(target=rodar, daemon=True).start()
+
+        def calibrar():
+            estado["fim"] = True
+            passo.text = ""
+            frase_l.text = "Aprendendo a sua voz..."
+            status.text = "Isso leva uns segundos (na 1ª vez baixa 45 MB)."
+            b_gravar.disabled = True
+
+            def rodar():
+                r = acoes.cadastro_calibrar(frase)
+
+                def ui(dt):
+                    estado["fim"] = False
+                    barra.text = ""
+                    if r and r[0] == "ok":
+                        qual, acertos, jeitos = (list(r[1:]) + ["", "", ""])[:3]
+                        frase_l.text = f"{em('✔')} Pronto!" if qual == "boa" else "Ficou fraco"
+                        status.text = (f"Achei a chamada em {acertos} de 3 frases. Jeitos de falar que bateram com "
+                                       f"você: {jeitos}. A sua voz foi cadastrada: só você vai acordar a Hope."
+                                       if qual == "boa" else
+                                       f"Só achei a chamada em {acertos} de 3 frases. Funciona, mas é melhor refazer "
+                                       "mais perto do celular, falando a chamada bem no começo.")
+                    else:
+                        frase_l.text = "Não deu certo"
+                        status.text = f"[color=#FF5D6C]{r[1] if len(r) > 1 else r}[/color]"
+                    b_gravar.text = "Refazer"
+                    b_gravar.disabled = False
+                    estado["i"] = 0
+                Clock.schedule_once(ui)
+            threading.Thread(target=rodar, daemon=True).start()
+
+        def fechar():
+            Clock.unschedule(medidor)
+            j.dismiss()
+            if ligado:
+                acoes.ei_hope_ligar(db.cfg("picovoice_key", ""), frase, float(db.cfg("ei_hope_sens", "0.6")))
+            else:
+                acoes.ei_hope_retomar()
             self.atualizar()
 
-        def atualizar(dt):
-            estado_cal["t"] += 0.5
-            ouvidos = acoes.ei_hope_calibracao()
-            ao_vivo.text = "Ouvindo agora: " + (acoes.ei_hope_ouvido() or "...")
-            lista.text = "\n".join(f"{i + 1}. \"{o}\"" for i, o in enumerate(ouvidos))
-            if len(ouvidos) >= 3 or estado_cal["t"] >= 20:
-                concluir()
+        def tocar_gravar():
+            if b_gravar.text == "Refazer":
+                status.text = ""
+                b_gravar.text = "Gravar"
+                mostrar()
+                return
+            gravar()
 
-        j.card.add_widget(linha(btn("Cancelar", lambda: (Clock.unschedule(atualizar), acoes.ei_hope_calibrar(False),
-                                                         j.dismiss())),
-                                btn("Pronto", concluir, "pri")))
+        b_gravar = btn("Gravar", tocar_gravar, "pri")
+        j.card.add_widget(linha(btn("Fechar", fechar), b_gravar))
+        mostrar()
+        Clock.schedule_interval(medidor, 0.1)
         j.open()
-        Clock.schedule_interval(atualizar, 0.5)
 
     # ---------------------------------------------------------- voz
     def exemplo_voz(self):

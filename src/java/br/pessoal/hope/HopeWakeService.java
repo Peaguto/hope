@@ -38,10 +38,11 @@ import ai.picovoice.porcupine.PorcupineManager;
 /**
  * "Ei Hope": serviço em primeiro plano que escuta a frase de ativação, no próprio celular.
  *
- * Dois motores:
- *  - Vosk (padrão, livre, sem conta): reconhecedor de voz offline em português; a Hope abre quando
- *    o que ele ouve bate com um dos "gatilhos" (a frase e as variações aprendidas na calibração).
- *  - Porcupine (se houver AccessKey do Picovoice): detector dedicado, gasta menos bateria.
+ * Motores:
+ *  - HopeOuvido (padrão, livre, sem conta): detector de palavra-chave + impressão da sua voz,
+ *    calibrado com o cadastro de 3 frases.
+ *  - Porcupine (se houver AccessKey do Picovoice).
+ *  - Vosk (reserva antiga): só se o detector novo não puder ser baixado e o Vosk já estiver instalado.
  *
  * Ações (Intent action): LIGAR, DESLIGAR, PAUSAR, RETOMAR.
  * Estado em SharedPreferences "hope_wake": estado = desligado | preparando | ouvindo | pausado | erro; msg.
@@ -223,7 +224,7 @@ public class HopeWakeService extends Service {
 
     // ------------------------------------------------------------ preparo
     private void preparar() {
-        if ((porcupine != null || voskModelo != null) || preparando) {
+        if ((porcupine != null || voskModelo != null || "kws".equals(motor)) || preparando) {
             retomar();
             return;
         }
@@ -234,8 +235,21 @@ public class HopeWakeService extends Service {
         final boolean usarPorcupine = !prefs(this).getString("chave", "").isEmpty();
         new Thread(() -> {
             try {
-                if (usarPorcupine) prepararPorcupine();
-                else prepararVosk();
+                if (usarPorcupine) {
+                    prepararPorcupine();
+                } else {
+                    try {
+                        HopeOuvido.preparar(this, m -> status("preparando", m));
+                        motor = "kws";
+                    } catch (Throwable e) {
+                        // sem internet para baixar o detector novo: usa o Vosk se ele já estiver no celular
+                        if (new File(new File(new File(getFilesDir(), "vosk"), PASTA_VOSK), "am").exists()) {
+                            prepararVosk();
+                        } else {
+                            throw e;
+                        }
+                    }
+                }
                 main.post(() -> {
                     preparando = false;
                     retomar();
@@ -337,7 +351,19 @@ public class HopeWakeService extends Service {
     // ------------------------------------------------------------ ouvir / pausar
     private void retomar() {
         if (HopeOverlay.aberto()) return;
-        if ("porcupine".equals(motor) && porcupine != null) {
+        if ("kws".equals(motor)) {
+            if (HopeOuvido.escutando()) {
+                status("ouvindo", "");
+                return;
+            }
+            if (HopeOuvido.iniciar(this, () -> main.post(this::ouviu))) {
+                status("ouvindo", "");
+            } else {
+                status("erro", "Microfone ocupado; tento de novo em instantes.");
+                main.removeCallbacks(retomarSozinho);
+                main.postDelayed(retomarSozinho, 10_000);
+            }
+        } else if ("porcupine".equals(motor) && porcupine != null) {
             try {
                 porcupine.start();
                 status("ouvindo", "");
@@ -368,7 +394,8 @@ public class HopeWakeService extends Service {
             }
         }
         pararVosk();
-        if (porcupine != null || voskModelo != null) status("pausado", "");
+        HopeOuvido.parar();
+        if (porcupine != null || voskModelo != null || "kws".equals(motor)) status("pausado", "");
     }
 
     private void pararVosk() {
@@ -393,6 +420,7 @@ public class HopeWakeService extends Service {
             porcupine = null;
         }
         pararVosk();
+        HopeOuvido.parar();
         if (voskModelo != null) {
             voskModelo.close();
             voskModelo = null;

@@ -50,7 +50,7 @@ if ANDROID:
             c = _CLASSES[nome] = autoclass("br.pessoal.hope." + nome)
         return c
 
-    for _n in ("HopeWakeService", "HopeContexto", "HopeLembretes", "HopeOlhos", "HopeLocal", "HopeTts",
+    for _n in ("HopeWakeService", "HopeOuvido", "HopeContexto", "HopeLembretes", "HopeOlhos", "HopeLocal", "HopeTts",
                "HopeVoz", "HopeOverlay", "Avisos"):
         try:
             _classe(_n)
@@ -432,8 +432,104 @@ def ei_hope_calibracao():
         return []
 
 
+# ---------------------------------------------------------------- cadastro da voz (novo "Ei Hope")
+def _ouvido():
+    return _classe("HopeOuvido")
+
+
+def cadastro_gravar(n):
+    """Grava a frase n (1-3) do cadastro. Bloqueia até você terminar de falar. (ok, segundos|mensagem)"""
+    if not ANDROID:
+        import time
+        time.sleep(1.5)
+        return True, "2.0"
+    try:
+        estado, _, msg = str(_ouvido().gravar(_ctx(), int(n))).partition("|")
+        return estado == "ok", msg
+    except Exception as e:
+        return False, str(e)
+
+
+def cadastro_calibrar(frase):
+    """Calibra com as 3 gravações. ("ok", qualidade, acertos, jeitos) ou ("erro", mensagem)."""
+    if not ANDROID:
+        import time
+        time.sleep(2)
+        return ("ok", "boa", "3", '"ei hope", "hey hope"')
+    try:
+        return tuple(str(_ouvido().calibrar(_ctx(), frase)).split("|"))
+    except Exception as e:
+        return ("erro", str(e))
+
+
+def cadastro_progresso():
+    if not ANDROID:
+        return "testando os jeitos de falar"
+    try:
+        return str(_ouvido().progresso() or "")
+    except Exception:
+        return ""
+
+
+def microfone_nivel():
+    if not ANDROID:
+        import random
+        return random.random() * 0.6
+    try:
+        return float(_ouvido().nivel())
+    except Exception:
+        return 0.0
+
+
+def cadastro_resumo():
+    """{frase, qualidade, acertos, jeitos, limiar_voz} do cadastro atual, ou None."""
+    if not ANDROID:
+        return None
+    try:
+        r = str(_ouvido().resumoCadastro(_ctx()) or "")
+        if not r:
+            return None
+        p = (r.split("|") + [""] * 5)[:5]
+        return {"frase": p[0], "qualidade": p[1], "acertos": p[2], "jeitos": p[3], "limiar_voz": p[4]}
+    except Exception:
+        return None
+
+
+def _prefs_wake(chave, padrao=""):
+    if not ANDROID:
+        return padrao
+    try:
+        return str(_ctx().getSharedPreferences("hope_wake", 0).getString(chave, padrao))
+    except Exception:
+        return padrao
+
+
+def cadastro_apagar():
+    if ANDROID:
+        try:
+            _ouvido().apagarCadastro(_ctx())
+        except Exception:
+            pass
+
+
+def ei_hope_sensibilidade(qual):
+    if ANDROID:
+        try:
+            _ouvido().sensibilidade(_ctx(), qual)
+        except Exception:
+            pass
+
+
+def ei_hope_conferir_voz(nivel):
+    if ANDROID:
+        try:
+            _ouvido().conferirVoz(_ctx(), nivel)
+        except Exception:
+            pass
+
+
 def ei_hope_ouvido():
-    """O que o Vosk está ouvindo agora (para mostrar ao vivo)."""
+    """O que o detector ouviu por último (para mostrar ao vivo)."""
     if not ANDROID:
         return ""
     try:
