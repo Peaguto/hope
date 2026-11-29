@@ -545,3 +545,252 @@ def pedir_permissoes():
         request_permissions([Permission.RECORD_AUDIO, Permission.POST_NOTIFICATIONS])
     except Exception:
         pass
+
+
+# ---------------------------------------------------------------- falar sozinha (contexto)
+def _contexto():
+    return autoclass("br.pessoal.hope.HopeContexto")
+
+
+def contexto_resumo():
+    """Uma linha dizendo se a Hope falaria sozinha agora e por quê."""
+    if not ANDROID:
+        return "No PC a Hope não fala sozinha."
+    try:
+        return str(_contexto().resumo(_ctx()))
+    except Exception as e:
+        return f"(não deu para ver: {e})"
+
+
+CONTEXTO_PADRAO = {"proativa": True, "so_fone": False, "respeitar_dnd": True, "silencio_ini": 23, "silencio_fim": 7}
+
+
+def contexto_cfg(**valores):
+    """Lê/grava as regras de fala sozinha no Android. Chaves: proativa, so_fone, respeitar_dnd (bool),
+    silencio_ini, silencio_fim (hora 0-23). Sem argumentos, só devolve os valores atuais."""
+    if not ANDROID:
+        return dict(CONTEXTO_PADRAO, **valores)
+    try:
+        p = _contexto().prefs(_ctx())
+        if valores:
+            e = p.edit()
+            for k, v in valores.items():
+                if isinstance(v, bool):
+                    e.putBoolean(k, v)
+                else:
+                    e.putInt(k, int(v))
+            e.apply()
+        return {k: (bool(p.getBoolean(k, v)) if isinstance(v, bool) else int(p.getInt(k, v)))
+                for k, v in CONTEXTO_PADRAO.items()}
+    except Exception:
+        return dict(CONTEXTO_PADRAO)
+
+
+def bluetooth_vistos():
+    """[(nome, rótulo)] dos aparelhos Bluetooth em que a Hope já tocou som. rótulo: fone|caixa|carro|''."""
+    if not ANDROID:
+        return []
+    try:
+        out = []
+        for linha in str(_contexto().bluetoothVistos(_ctx()) or "").splitlines():
+            if "|" in linha:
+                n, _, r = linha.rpartition("|")
+                out.append((n, r))
+        return sorted(out)
+    except Exception:
+        return []
+
+
+def rotular_bluetooth(nome, rotulo):
+    if ANDROID:
+        try:
+            _contexto().rotular(_ctx(), nome, rotulo)
+        except Exception:
+            pass
+
+
+def falar_sozinha(completo, discreto=""):
+    """A Hope fala por conta própria (se o momento deixar). Funciona de qualquer processo."""
+    if not ANDROID:
+        return
+    try:
+        autoclass("br.pessoal.hope.HopeLembretes").falarSozinha(_ctx(), completo, discreto or "")
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------- ver a tela (acessibilidade)
+def olhos_ligados():
+    if not ANDROID:
+        return False
+    try:
+        Secure = autoclass("android.provider.Settings$Secure")
+        lst = Secure.getString(_ctx().getContentResolver(), "enabled_accessibility_services") or ""
+        return (_ctx().getPackageName() + "/") in str(lst)
+    except Exception:
+        return False
+
+
+def abrir_acessibilidade():
+    if not ANDROID:
+        return _sim("abrir 'Acessibilidade'")
+    return abrir_config_acao("android.settings.ACCESSIBILITY_SETTINGS")
+
+
+def _olhos(pedido, timeout=25):
+    """Manda um pedido ao HopeOlhos.java (socket local com senha, como o cérebro)."""
+    if not ANDROID:
+        return _sim(f"tela: {pedido}")
+    import json
+    import os
+    import socket
+    arq = os.path.join(_ctx().getFilesDir().getAbsolutePath(), "olhos.json")
+    if not olhos_ligados() or not os.path.exists(arq):
+        return {"ok": False, "erro": "A permissão 'Ver a tela' está desligada. Ligue em Ajustes > "
+                                     "Ver a tela e mexer em apps (Acessibilidade > Hope)."}
+    try:
+        with open(arq, encoding="utf-8") as f:
+            info = json.load(f)
+        pedido = dict(pedido, token=info["token"])
+        with socket.create_connection(("127.0.0.1", int(info["porta"])), timeout=timeout) as s:
+            s.settimeout(timeout)
+            s.sendall((json.dumps(pedido, ensure_ascii=False) + "\n").encode("utf-8"))
+            dados = b""
+            while not dados.endswith(b"\n"):
+                parte = s.recv(65536)
+                if not parte:
+                    break
+                dados += parte
+        return json.loads(dados.decode("utf-8") or "{}")
+    except Exception as e:
+        return _erro(f"não consegui falar com o serviço de tela: {e}")
+
+
+def tela_ler():
+    return _olhos({"acao": "ler"})
+
+
+def tela_tocar(texto="", numero=0, confirmado=False, segurar=False):
+    return _olhos({"acao": "tocar", "texto": texto or "", "numero": int(numero or 0),
+                   "confirmado": bool(confirmado), "segurar": bool(segurar)})
+
+
+def tela_escrever(conteudo, campo="", numero=0, somar=False):
+    return _olhos({"acao": "escrever", "conteudo": conteudo, "texto": campo or "", "numero": int(numero or 0),
+                   "somar": bool(somar)})
+
+
+def tela_rolar(direcao="baixo"):
+    return _olhos({"acao": "rolar", "direcao": direcao})
+
+
+def tela_sistema(qual):
+    return _olhos({"acao": "global", "qual": qual})
+
+
+def olhos_apps():
+    """[(pacote, nome, permitido, bloqueado_por_padrao)] dos apps instalados."""
+    if not ANDROID:
+        return [("com.whatsapp", "WhatsApp", True, False), ("com.nu.production", "Nubank", False, True),
+                ("com.android.chrome", "Chrome", True, False)]
+    try:
+        out = []
+        for linha in str(autoclass("br.pessoal.hope.HopeOlhos").appsParaAjustes(_ctx()) or "").splitlines():
+            p = linha.split("|")
+            if len(p) == 4:
+                out.append((p[0], p[1], p[2] == "1", p[3] == "1"))
+        return out
+    except Exception:
+        return []
+
+
+_olhos_pc = {"modo": "todos", "permitidos": set(), "bloqueados": set()}
+
+
+def olhos_cfg(modo=None, permitidos=None, bloqueados=None):
+    """Lê/grava quem a Hope pode ver: modo 'todos' (menos bloqueados) ou 'so_permitidos'."""
+    if not ANDROID:
+        atual = _olhos_pc
+    else:
+        try:
+            O = autoclass("br.pessoal.hope.HopeOlhos")
+            p = O.prefs(_ctx())
+            atual = {"modo": str(p.getString("modo", "todos")),
+                     "permitidos": {x for x in str(p.getString("permitidos", "")).split(",") if x},
+                     "bloqueados": {x for x in str(p.getString("bloqueados", "")).split(",") if x}}
+        except Exception:
+            return dict(_olhos_pc)
+    if modo is not None or permitidos is not None or bloqueados is not None:
+        atual["modo"] = modo or atual["modo"]
+        if permitidos is not None:
+            atual["permitidos"] = set(permitidos)
+        if bloqueados is not None:
+            atual["bloqueados"] = set(bloqueados)
+        if ANDROID:
+            try:
+                autoclass("br.pessoal.hope.HopeOlhos").configurar(
+                    _ctx(), atual["modo"], ",".join(sorted(atual["permitidos"])),
+                    ",".join(sorted(atual["bloqueados"])))
+            except Exception:
+                pass
+    return atual
+
+
+# ---------------------------------------------------------------- IA local (Qwen no celular)
+def _local():
+    return autoclass("br.pessoal.hope.HopeLocal")
+
+
+def ia_local_estado():
+    """(estado, progresso, detalhe). estado: ausente | baixando | instalado | carregado | erro | pc."""
+    if not ANDROID:
+        return ("pc", 0, "A IA local roda só no celular.")
+    try:
+        e, p, d = (str(_local().estado(_ctx())).split("|", 2) + ["", ""])[:3]
+        return (e, int(p or 0), d)
+    except Exception as ex:
+        return ("erro", 0, str(ex))
+
+
+def ia_local_instalada():
+    return ia_local_estado()[0] in ("instalado", "carregado")
+
+
+def ia_local_baixar():
+    if ANDROID:
+        try:
+            _local().baixar(_ctx())
+        except Exception:
+            pass
+
+
+def ia_local_cancelar():
+    if ANDROID:
+        try:
+            _local().cancelarDownload()
+        except Exception:
+            pass
+
+
+def ia_local_apagar():
+    if ANDROID:
+        try:
+            _local().apagar(_ctx())
+        except Exception:
+            pass
+
+
+def ia_local_responder(prompt):
+    """Bloqueia até gerar. Devolve '' se o modelo não estiver instalado."""
+    if not ANDROID:
+        return ""
+    return str(_local().responder(_ctx(), prompt) or "")
+
+
+def wifi():
+    if not ANDROID:
+        return True
+    try:
+        return bool(autoclass("br.pessoal.hope.HopeTts").wifi(_ctx()))
+    except Exception:
+        return False

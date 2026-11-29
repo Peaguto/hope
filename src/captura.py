@@ -239,6 +239,18 @@ def frase_aviso(r):
     return acao, f"{r['descricao']} · {sinal}R$ {v} · {r['categoria']}"
 
 
+def frase_falada(r):
+    """(completa, discreta) para a Hope falar sozinha: no fone diz o valor; no som aberto, não."""
+    v = f"{r['valor']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    pix = (r.get("meio") or "").lower() == "pix"
+    oque = "o Pix" if pix else ("a entrada" if r["tipo"] == "entrada" else "a compra")
+    if r["status"] == "registrado":
+        return (f"Anotei {oque} de R$ {v} em {r['descricao']}, na categoria {r['categoria']}.",
+                f"Anotei {'um Pix' if pix else 'uma compra'} nas suas finanças.")
+    return (f"Peguei {oque} de R$ {v} em {r['descricao']}. Confirma depois nas finanças?",
+            "Tem um lançamento novo esperando sua confirmação nas finanças.")
+
+
 def pendentes():
     return db._q("SELECT * FROM capturas WHERE status='pendente' ORDER BY quando DESC")
 

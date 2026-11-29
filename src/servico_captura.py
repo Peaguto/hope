@@ -31,6 +31,12 @@ def main():
         if db.cfg("captura_avisar", "1") == "1":
             titulo, texto = captura.frase_aviso(r)
             Avisos.notificar(servico, titulo, texto)
+        if db.cfg("captura_falar", "1") == "1":
+            try:
+                completa, discreta = captura.frase_falada(r)
+                autoclass("br.pessoal.hope.HopeLembretes").falarSozinha(servico, completa, discreta)
+            except Exception as e:
+                print(f"[captura] não deu para falar: {e}")
 
     # avisos que chegarem enquanto processa entram na próxima volta
     for _ in range(5):

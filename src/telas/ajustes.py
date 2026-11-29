@@ -27,6 +27,8 @@ class TelaAjustes(Tela):
          acoes.bateria_liberada, acoes.pedir_bateria),
         ("Assistente padrão", "escolha a Hope em \"App assistente digital\" (segurar home/ligar)",
          None, acoes.abrir_assistente_padrao),
+        ("Ver a tela (Acessibilidade)", "para a Hope ler e mexer nos apps que você permitir",
+         acoes.olhos_ligados, acoes.abrir_acessibilidade),
     ]
 
     def __init__(self, **kw):
@@ -35,8 +37,10 @@ class TelaAjustes(Tela):
         self.sv, self.caixa = lista_rolavel(12)
         self.corpo.add_widget(self.sv)
         self.l_voz_neural = self.l_ei_estado = self.l_ei_msg = None
+        self.l_ctx = self.l_olhos = self.l_local = None
         self.permissoes = []
         self._estado_voz = None
+        self._estado_local = None
 
     # ---------------------------------------------------------- tempo real
     def on_enter(self, *a):
@@ -54,8 +58,54 @@ class TelaAjustes(Tela):
             if est != self._estado_voz and est in ("pronto", "erro", "ausente") and not self._digitando():
                 self.atualizar()
                 return
+        if self.l_local is not None:
+            est = acoes.ia_local_estado()[0]
+            self.l_local.text = self._texto_local()
+            if est != self._estado_local and not self._digitando():
+                self.atualizar()
+                return
+        if self.l_ctx is not None:
+            self.l_ctx.text = acoes.contexto_resumo()
+        if self.l_olhos is not None:
+            self.l_olhos.text = self._texto_olhos()
         self._mostrar_estado_ei()
         self._mostrar_permissoes()
+
+    def _texto_olhos(self):
+        if not acoes.ANDROID:
+            return "Funciona no celular."
+        if acoes.olhos_ligados():
+            return "[color=#35C98A]Ligado: a Hope pode ver e mexer nos apps permitidos[/color]"
+        return ("[color=#FF5D6C]Desligado.[/color] Toque em \"Ligar\", entre em \"Apps instalados\" (ou "
+                "\"Serviços baixados\") > Hope > ligar. Se o Android bloquear, vá em Configurações > Apps > Hope > "
+                "menu de 3 pontinhos > \"Permitir configurações restritas\" e tente de novo.")
+
+    def _texto_local(self):
+        est, prog, det = acoes.ia_local_estado()
+        return {"pc": "A IA do celular roda só no Android.",
+                "ausente": "Ainda não baixada (1,6 GB, uma vez só, com Wi-Fi).",
+                "baixando": f"Baixando: {prog}% de 1,6 GB (pode usar o app normalmente)",
+                "instalado": "[color=#35C98A]Pronta no celular (carrega quando precisar)[/color]",
+                "carregado": "[color=#35C98A]Pronta e carregada na memória[/color]",
+                "erro": f"[color=#FF5D6C]Problema: {det}[/color]"}.get(est, est)
+
+    def _alterna(self, k, rotulo, chave, padrao="1", ao_mudar=None):
+        """Botão liga/desliga de uma configuração "1"/"0"."""
+        ligado = db.cfg(chave, padrao) == "1"
+
+        def mudar():
+            db.set_cfg(chave, "0" if ligado else "1")
+            if ao_mudar:
+                ao_mudar(not ligado)
+            self.atualizar()
+        k.add_widget(btn((em("✔") + "  " if ligado else "") + rotulo, mudar, "pri" if ligado else "card2",
+                         alt=40, tam=13))
+
+    def _opcoes(self, k, titulo, atual, opcoes, ao_escolher):
+        k.add_widget(texto(titulo, 12, "sub"))
+        k.add_widget(linha(*[btn(n, lambda v=v: (ao_escolher(v), self.atualizar()),
+                                 "pri" if str(v) == str(atual) else "card2", alt=36, tam=12)
+                             for v, n in opcoes], altura=36))
 
     def _digitando(self):
         from kivy.uix.textinput import TextInput
@@ -236,6 +286,104 @@ class TelaAjustes(Tela):
         k.add_widget(btn("Desligar o Ei Hope" if ligado else "Ligar o Ei Hope", alterna, "card2" if ligado else "pri"))
         c.add_widget(k)
 
+        # falar sozinha (contexto) e lembretes
+        k = Card(padding=dp(16))
+        k.add_widget(texto(em("🔔") + "  Falar sozinha e lembretes", 17, negrito=True))
+        k.add_widget(texto("A Hope avisa na hora dos compromissos e tarefas com horário, dá o resumo do dia de manhã "
+                           "e conta quando anotou um gasto. Ela só fala quando faz sentido: nunca no horário de "
+                           "silêncio, no \"Não perturbe\", numa ligação ou com o celular no silencioso. No fone fala "
+                           "tudo; com o som aberto (alto-falante, caixa, carro) fala só o essencial, sem valores.",
+                           12, "sub"))
+        self.l_ctx = texto(acoes.contexto_resumo(), 13, "verde")
+        k.add_widget(self.l_ctx)  # atualiza sozinho (ver _tique)
+        ctx = acoes.contexto_cfg()
+
+        def ctx_alterna(chave, rotulo):
+            v = ctx[chave]
+            k.add_widget(btn((em("✔") + "  " if v else "") + rotulo,
+                             lambda: (acoes.contexto_cfg(**{chave: not v}), self.atualizar()),
+                             "pri" if v else "card2", alt=40, tam=13))
+        ctx_alterna("proativa", "Falar sozinha (lembretes e avisos)")
+        ctx_alterna("respeitar_dnd", "Ficar quieta no \"Não perturbe\"")
+        ctx_alterna("so_fone", "Só falar sozinha quando eu estiver de fone")
+        self._opcoes(k, "Horário de silêncio: a partir de", ctx["silencio_ini"],
+                     [(21, "21h"), (22, "22h"), (23, "23h"), (0, "0h")],
+                     lambda v: acoes.contexto_cfg(silencio_ini=v))
+        self._opcoes(k, "até", ctx["silencio_fim"], [(6, "6h"), (7, "7h"), (8, "8h"), (9, "9h")],
+                     lambda v: acoes.contexto_cfg(silencio_fim=v))
+        self._opcoes(k, "Avisar dos compromissos quantos minutos antes", db.cfg("lembrete_min", "15"),
+                     [("5", "5 min"), ("10", "10 min"), ("15", "15 min"), ("30", "30 min")],
+                     lambda v: (db.set_cfg("lembrete_min", v), self._sincronizar_lembretes()))
+        self._alterna(k, "Resumo do dia de manhã", "resumo_manha", ao_mudar=lambda _: self._sincronizar_lembretes())
+        if db.cfg("resumo_manha", "1") == "1":
+            self._opcoes(k, "Hora do resumo", db.cfg("resumo_hora", "08:00"),
+                         [("06:30", "6h30"), ("07:00", "7h"), ("08:00", "8h"), ("09:00", "9h")],
+                         lambda v: (db.set_cfg("resumo_hora", v), self._sincronizar_lembretes()))
+        self._alterna(k, "Falar quando anotar um gasto ou Pix", "captura_falar")
+        bts = acoes.bluetooth_vistos()
+        k.add_widget(texto("Aparelhos Bluetooth: diga o que cada um é (fone = privado; caixa e carro = outras "
+                           "pessoas podem ouvir)." + ("" if bts else " Eles aparecem aqui depois que a Hope tocar "
+                                                      "som neles pela primeira vez."), 12, "sub"))
+        for nome_bt, rot in bts:
+            k.add_widget(texto(nome_bt, 13))
+            k.add_widget(linha(*[btn(n, lambda v=v, nome_bt=nome_bt: (acoes.rotular_bluetooth(nome_bt, v),
+                                                                       self.atualizar()),
+                                     "pri" if rot == v else "card2", alt=34, tam=12)
+                                 for v, n in [("fone", "Fone"), ("caixa", "Caixa de som"), ("carro", "Carro")]],
+                               altura=34))
+        k.add_widget(btn(em("🔊") + "  Testar um aviso agora", self.testar_aviso, alt=40, tam=13))
+        c.add_widget(k)
+
+        # ver a tela e mexer em apps
+        k = Card(padding=dp(16))
+        k.add_widget(texto(em("👁️") + "  Ver a tela e mexer em apps", 17, negrito=True))
+        k.add_widget(texto("Com isso a Hope lê o app aberto e toca, escreve e rola nele quando você pede (\"manda "
+                           "um oi pro João no WhatsApp\", \"pausa a música\"). Ela só olha a tela na hora em que "
+                           "você pede. Bancos, carteiras, gerenciadores de senha, as Configurações e a tela de "
+                           "bloqueio ficam bloqueados. Ela nunca mexe em campo de senha, e botões sem volta "
+                           "(enviar, pagar, excluir, ligar) só depois que você disser sim.", 12, "sub"))
+        self.l_olhos = texto(self._texto_olhos(), 13)
+        k.add_widget(self.l_olhos)
+        k.add_widget(btn(em("♿") + "  Ligar em Acessibilidade", acoes.abrir_acessibilidade,
+                         "card2" if acoes.olhos_ligados() else "pri", alt=40, tam=13))
+        oc = acoes.olhos_cfg()
+        k.add_widget(texto("Quais apps a Hope pode usar", 12, "sub"))
+        k.add_widget(linha(btn("Todos, menos os bloqueados", lambda: (acoes.olhos_cfg(modo="todos"), self.atualizar()),
+                               "pri" if oc["modo"] == "todos" else "card2", alt=38, tam=12),
+                           btn("Só os que eu escolher", lambda: (acoes.olhos_cfg(modo="so_permitidos"),
+                                                                 self.atualizar()),
+                               "pri" if oc["modo"] == "so_permitidos" else "card2", alt=38, tam=12), altura=38))
+        k.add_widget(btn("Escolher apps (liberar / bloquear)", self.escolher_apps, alt=40, tam=13))
+        c.add_widget(k)
+
+        # IA do celular (sem internet)
+        k = Card(padding=dp(16))
+        k.add_widget(texto(em("📱") + "  IA do celular (sem internet)", 17, negrito=True))
+        k.add_widget(texto("Uma IA pequena (Qwen 2.5, 1,5 bilhão de parâmetros) que roda dentro do celular, de graça e "
+                           "sem internet. Quando a NVIDIA não responde (sem sinal, fora do ar, limite), ela "
+                           "conversa e ainda anota tarefas, compromissos, gastos, notas e coisas sobre você. É mais "
+                           "simples que a da NVIDIA e não mexe na tela nem pesquisa.", 12, "sub"))
+        est_local = acoes.ia_local_estado()[0]
+        self._estado_local = est_local
+        self.l_local = texto(self._texto_local(), 13)
+        k.add_widget(self.l_local)
+        if est_local in ("ausente", "erro"):
+            k.add_widget(btn(em("⬇️") + "  Baixar a IA do celular (1,6 GB)", self.baixar_local, "pri", alt=40,
+                             tam=13))
+        elif est_local == "baixando":
+            k.add_widget(btn("Pausar o download", acoes.ia_local_cancelar, alt=40, tam=13))
+        elif est_local in ("instalado", "carregado"):
+            self._alterna(k, "Usar quando a NVIDIA não responder", "ia_local_reserva")
+            sempre = db.cfg("ia_modo", "nuvem") == "local"
+            k.add_widget(btn((em("✔") + "  " if sempre else "") + "Usar sempre a IA do celular (modo offline)",
+                             lambda: (db.set_cfg("ia_modo", "nuvem" if sempre else "local"), self.atualizar()),
+                             "pri" if sempre else "card2", alt=40, tam=13))
+            k.add_widget(btn("Apagar a IA do celular (libera 1,6 GB)", lambda: confirmar(
+                "Apagar a IA do celular? Dá para baixar de novo depois.",
+                lambda: (acoes.ia_local_apagar(), self.atualizar()), "Apagar", True),
+                color=C["vermelho"], alt=34, tam=13))
+        c.add_widget(k)
+
         # permissões do Android
         k = Card(padding=dp(16))
         k.add_widget(texto(em("🔐") + "  Permissões do celular", 17, negrito=True))
@@ -293,7 +441,84 @@ class TelaAjustes(Tela):
         k.add_widget(btn("Limpar conversa da Hope", lambda: confirmar("Limpar a conversa?", lambda: (db.limpar_chat(),
                                                                                                     aviso("Conversa limpa")))))
         c.add_widget(k)
-        c.add_widget(texto("Hope 0.1 · dados em " + App.get_running_app().user_data_dir, 11, "fraco", alinh="center"))
+        c.add_widget(texto("Hope 0.7 · dados em " + App.get_running_app().user_data_dir, 11, "fraco", alinh="center"))
+
+    # ---------------------------------------------------------- novas funções
+    def _sincronizar_lembretes(self):
+        import threading
+        import lembretes
+        threading.Thread(target=lembretes.sincronizar, daemon=True).start()
+
+    def testar_aviso(self):
+        if not acoes.ANDROID:
+            aviso("No PC a Hope não fala sozinha.")
+            return
+        r = acoes.contexto_resumo()
+        acoes.falar_sozinha("Teste de aviso: no fone eu falo os detalhes, como o seu almoço de R$ 35,00.",
+                            "Teste de aviso: com o som aberto eu falo só o essencial.")
+        aviso(r, 4)
+
+    def baixar_local(self):
+        def ir():
+            acoes.ia_local_baixar()
+            aviso("Baixando a IA do celular. Pode continuar usando a Hope.", 3)
+            Clock.schedule_once(lambda dt: self.atualizar(), 1)
+        if acoes.wifi():
+            ir()
+        else:
+            confirmar("Você não está no Wi-Fi. Baixar 1,6 GB pelos dados móveis?", ir, "Baixar mesmo assim")
+
+    def escolher_apps(self):
+        from kivy.core.window import Window
+        apps = acoes.olhos_apps()
+        oc = acoes.olhos_cfg()
+        j = Janela("Apps que a Hope pode usar")
+        so_perm = oc["modo"] == "so_permitidos"
+        j.card.add_widget(texto("Toque para trocar. " + ("Modo: só os que você escolher." if so_perm else
+                                "Modo: todos, menos os bloqueados.") + " " + em("🔒") + " = bloqueado por "
+                                "segurança (banco, senhas...): só libere se tiver certeza.", 12, "sub"))
+        sv, caixa = lista_rolavel(6, (0, 0, 0, 0))
+        sv.size_hint_y = None
+        sv.height = Window.height * 0.55
+
+        def desenhar():
+            caixa.clear_widgets()
+            atual = acoes.olhos_cfg()
+            for pkg, nome, _perm, padrao in apps:
+                if pkg in atual["bloqueados"]:
+                    pode = False
+                elif atual["modo"] == "so_permitidos":
+                    pode = pkg in atual["permitidos"]
+                else:
+                    pode = pkg in atual["permitidos"] or not padrao
+                marca = em("✔") if pode else em("✖")
+                rot = f"{marca}  {nome}" + ("  " + em("🔒") if padrao else "")
+
+                def trocar(pkg=pkg, pode=pode, padrao=padrao):
+                    a = acoes.olhos_cfg()
+                    perm, bloq = set(a["permitidos"]), set(a["bloqueados"])
+                    if pode:
+                        perm.discard(pkg)
+                        if not (a["modo"] == "todos" and padrao):
+                            bloq.add(pkg)
+                    else:
+                        bloq.discard(pkg)
+                        if a["modo"] == "so_permitidos" or padrao:
+                            perm.add(pkg)
+                    acoes.olhos_cfg(permitidos=perm, bloqueados=bloq)
+                    desenhar()
+
+                def tocar(trocar=trocar, padrao=padrao, pode=pode, nome=nome):
+                    if padrao and not pode:
+                        confirmar(f"{nome} parece ser de banco, pagamento ou senhas. Liberar a Hope para ver e "
+                                  "tocar nele mesmo assim?", trocar, "Liberar", True)
+                    else:
+                        trocar()
+                caixa.add_widget(btn(rot, tocar, "pri" if pode else "card2", alt=38, tam=13))
+        desenhar()
+        j.card.add_widget(sv)
+        j.card.add_widget(btn("Pronto", j.dismiss, "pri"))
+        j.open()
 
     # ---------------------------------------------------------- IA
     def salvar_ia(self):

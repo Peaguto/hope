@@ -67,6 +67,18 @@ CREATE TABLE IF NOT EXISTS chat (
 """
 
 
+# quem quer saber quando tarefas/agenda mudam (lembretes.py reagenda os alarmes)
+ouvintes_agenda = []
+
+
+def _agenda_mudou():
+    for f in list(ouvintes_agenda):
+        try:
+            f()
+        except Exception:
+            pass
+
+
 def hoje():
     return date.today().isoformat()
 
@@ -120,15 +132,27 @@ def set_cfg(chave, valor):
 CAMPOS_TAREFA = {"titulo", "notas", "prazo", "hora", "prioridade", "projeto", "repetir"}
 
 
-def criar_tarefa(titulo, prazo="", hora="", prioridade=1, notas="", projeto="", repetir=""):
+def _criar_tarefa(titulo, prazo="", hora="", prioridade=1, notas="", projeto="", repetir=""):
     return _x("INSERT INTO tarefas (titulo,notas,prazo,hora,prioridade,projeto,repetir,criada_em) "
               "VALUES (?,?,?,?,?,?,?,?)",
               (titulo, notas, prazo or "", hora or "", int(prioridade or 1), projeto or "",
                repetir or "", agora()))
 
 
-def editar_tarefa(id_, **campos):
+def criar_tarefa(titulo, prazo="", hora="", prioridade=1, notas="", projeto="", repetir=""):
+    r = _criar_tarefa(titulo, prazo, hora, prioridade, notas, projeto, repetir)
+    _agenda_mudou()
+    return r
+
+
+def _editar_tarefa(id_, **campos):
     _upd("tarefas", id_, campos, CAMPOS_TAREFA)
+
+
+def editar_tarefa(id_, **campos):
+    r = _editar_tarefa(id_, **campos)
+    _agenda_mudou()
+    return r
 
 
 def tarefa(id_):
@@ -136,7 +160,7 @@ def tarefa(id_):
     return r[0] if r else None
 
 
-def concluir_tarefa(id_, feita=True):
+def _concluir_tarefa(id_, feita=True):
     t = tarefa(id_)
     if not t:
         return None
@@ -157,8 +181,20 @@ def concluir_tarefa(id_, feita=True):
     return t
 
 
-def apagar_tarefa(id_):
+def concluir_tarefa(id_, feita=True):
+    r = _concluir_tarefa(id_, feita)
+    _agenda_mudou()
+    return r
+
+
+def _apagar_tarefa(id_):
     _x("DELETE FROM tarefas WHERE id=?", (id_,))
+
+
+def apagar_tarefa(id_):
+    r = _apagar_tarefa(id_)
+    _agenda_mudou()
+    return r
 
 
 def listar_tarefas(filtro="pendentes", texto=""):
@@ -193,17 +229,35 @@ def listar_tarefas(filtro="pendentes", texto=""):
 CAMPOS_EVENTO = {"titulo", "data", "hora_ini", "hora_fim", "local", "notas"}
 
 
-def criar_evento(titulo, data, hora_ini="", hora_fim="", local="", notas=""):
+def _criar_evento(titulo, data, hora_ini="", hora_fim="", local="", notas=""):
     return _x("INSERT INTO eventos (titulo,data,hora_ini,hora_fim,local,notas) VALUES (?,?,?,?,?,?)",
               (titulo, data, hora_ini or "", hora_fim or "", local or "", notas or ""))
 
 
-def editar_evento(id_, **campos):
+def criar_evento(titulo, data, hora_ini="", hora_fim="", local="", notas=""):
+    r = _criar_evento(titulo, data, hora_ini, hora_fim, local, notas)
+    _agenda_mudou()
+    return r
+
+
+def _editar_evento(id_, **campos):
     _upd("eventos", id_, campos, CAMPOS_EVENTO)
 
 
-def apagar_evento(id_):
+def editar_evento(id_, **campos):
+    r = _editar_evento(id_, **campos)
+    _agenda_mudou()
+    return r
+
+
+def _apagar_evento(id_):
     _x("DELETE FROM eventos WHERE id=?", (id_,))
+
+
+def apagar_evento(id_):
+    r = _apagar_evento(id_)
+    _agenda_mudou()
+    return r
 
 
 def eventos_entre(ini, fim):

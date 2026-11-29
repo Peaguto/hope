@@ -2,6 +2,7 @@
 nos seus dados (db.py) e no aparelho (acoes.py). Aprende com você guardando fatos na memória.
 """
 import json
+import re
 import socket
 import ssl
 import time
@@ -36,6 +37,10 @@ class ErroIA(Exception):
     pass
 
 
+class ErroRede(ErroIA):
+    """Sem internet, NVIDIA fora do ar ou lenta demais: dá para usar a IA local do celular."""
+
+
 class ErroModelo(ErroIA):
     """O modelo escolhido não existe mais na NVIDIA (404/410)."""
 
@@ -67,16 +72,18 @@ def _req(caminho, corpo=None, timeout=90):
             raise ErroModelo(f"O modelo {corpo.get('model') if corpo else modelo()} não está mais disponível "
                              f"na NVIDIA ({e.code}).")
         if e.code == 429:
-            raise ErroIA("Limite de uso da API atingido (429). Espere um pouco.")
+            raise ErroRede("Limite de uso da API atingido (429). Espere um pouco.")
+        if e.code >= 500:
+            raise ErroRede(f"A NVIDIA está com problema agora ({e.code}).")
         raise ErroIA(f"Erro {e.code} da API: {txt}")
     except (TimeoutError, socket.timeout):
         m = corpo.get("model") if corpo else modelo()
-        raise ErroIA(f"A NVIDIA demorou demais para responder com o modelo {m}. "
+        raise ErroRede(f"A NVIDIA demorou demais para responder com o modelo {m}. "
                      "Toque em Testar, em Ajustes, para achar o modelo mais rápido agora.")
     except urllib.error.URLError as e:
         if isinstance(e.reason, (TimeoutError, socket.timeout)):
-            raise ErroIA("A NVIDIA demorou demais para responder. Toque em Testar, em Ajustes.")
-        raise ErroIA(f"Sem conexão com a NVIDIA: {e.reason}")
+            raise ErroRede("A NVIDIA demorou demais para responder. Toque em Testar, em Ajustes.")
+        raise ErroRede(f"Sem conexão com a NVIDIA: {e.reason}")
 
 
 def listar_modelos():
@@ -234,9 +241,49 @@ FERRAMENTAS = [
     _f("lanterna", "Liga ou desliga a lanterna.", {"ligar": B}, ["ligar"]),
     _f("volume", "Muda o volume da mídia (0 a 100).", {"nivel": I}, ["nivel"]),
     _f("bateria", "Nível da bateria."),
+    # tela (acessibilidade): ver e mexer nos apps que o usuário permitiu
+    _f("ver_tela", "Lê o app aberto agora: textos, botões e campos numerados [n]. Use antes de tocar ou "
+       "escrever, e de novo para conferir o resultado."),
+    _f("tocar_tela", "Toca num botão/item do app aberto, pelo número [n] de ver_tela (melhor) ou pelo texto. "
+       "Botões sem volta (enviar, pagar, excluir, ligar...) voltam com precisa_confirmar: pergunte ao "
+       "usuário e só repita com confirmado=true depois que ele disser sim.",
+       {"numero": I, "texto": S, "confirmado": B, "segurar": B}),
+    _f("escrever_tela", "Escreve num campo do app aberto (pelo número [n], pelo nome do campo, ou no campo "
+       "em foco). somar=true acrescenta ao que já tem. Nunca em campo de senha.",
+       {"conteudo": S, "numero": I, "campo": S, "somar": B}, ["conteudo"]),
+    _f("rolar_tela", "Rola a lista do app aberto.", {"direcao": {"type": "string", "enum": ["baixo", "cima"]}}),
+    _f("botao_sistema", "Botões do Android: voltar, inicio, recentes, notificacoes, config_rapidas, print, "
+       "bloquear.", {"qual": {"type": "string", "enum": ["voltar", "inicio", "recentes", "notificacoes",
+                                                         "config_rapidas", "print", "bloquear"]}}, ["qual"]),
     _f("abrir_config", "Abre uma tela de configurações do celular.",
        {"qual": {"type": "string", "enum": ["geral", "wifi", "bluetooth", "tela", "som", "bateria", "assistente"]}}),
 ]
+
+
+_ultimo_pedido = {"texto": "", "turno": 0}
+# botão sem volta que a Hope perguntou se pode tocar (e em que fala do usuário ela perguntou)
+_pendente = {"botao": None, "turno": -1}
+SIM = re.compile(r"\b(sim|pode|podes|confirm\w*|manda|envia|envie|isso|claro|ok|okay|beleza|bora|vai|faz|"
+                 r"fa[cç]a|fechou|positivo|com certeza|autorizo|aperta|toca|clica)\b", re.I)
+NAO = re.compile(r"\b(n[aã]o|nunca|espera|pare|cancela)\b", re.I)
+
+
+def _tocar(numero=0, texto="", confirmado=False, segurar=False):
+    """Toque na tela. confirmado=true só vale se a Hope já perguntou numa fala anterior e o usuário
+    respondeu sim agora (a IA não decide sozinha; o pedido original "manda..." não conta como sim)."""
+    fala = _ultimo_pedido["texto"]
+    if confirmado:
+        perguntou_antes = _pendente["botao"] is not None and _pendente["turno"] < _ultimo_pedido["turno"]
+        disse_sim = bool(SIM.search(fala)) and not NAO.search(fala)
+        confirmado = perguntou_antes and disse_sim
+    r = acoes.tela_tocar(texto, numero, confirmado, segurar)
+    if confirmado and isinstance(r, dict) and r.get("ok"):
+        _pendente.update(botao=None, turno=-1)
+    if isinstance(r, dict) and r.get("precisa_confirmar"):
+        _pendente.update(botao=r.get("botao", ""), turno=_ultimo_pedido["turno"])
+        r["instrucao"] = ("Pergunte ao usuário, em uma frase curta, se pode tocar em '" + str(r.get("botao", "")) +
+                          "' e diga o que vai acontecer. Só repita depois que ele disser sim.")
+    return r
 
 
 def _habito_por_nome(nome, data="", feito=True):
@@ -310,6 +357,13 @@ EXECUTORES = {
     "volume": lambda nivel: acoes.volume(nivel),
     "bateria": lambda: acoes.bateria(),
     "abrir_config": lambda qual="geral": acoes.abrir_config(qual),
+    "ver_tela": lambda: acoes.tela_ler(),
+    "tocar_tela": lambda numero=0, texto="", confirmado=False, segurar=False: _tocar(numero, texto, confirmado,
+                                                                                    segurar),
+    "escrever_tela": lambda conteudo, numero=0, campo="", somar=False: acoes.tela_escrever(conteudo, campo,
+                                                                                           numero, somar),
+    "rolar_tela": lambda direcao="baixo": acoes.tela_rolar(direcao),
+    "botao_sistema": lambda qual: acoes.tela_sistema(qual),
 }
 
 # nomes amigáveis para mostrar no chat o que a Hope fez
@@ -323,7 +377,8 @@ ROTULOS = {"lembrar": "aprendi algo sobre você", "criar_tarefa": "tarefa criada
            "marcar_conta_paga": "conta paga", "editar_tarefa": "tarefa editada", "apagar_evento": "compromisso apagado",
            "apagar_transacao": "transação apagada", "volume": "volume", "abrir_mapa": "mapa",
            "abrir_link": "link", "pesquisar_web": "pesquisa", "abrir_config": "configurações",
-           "compartilhar": "compartilhar"}
+           "compartilhar": "compartilhar", "tocar_tela": "toquei na tela", "escrever_tela": "escrevi na tela",
+           "rolar_tela": "rolei a tela", "botao_sistema": "botão do sistema", "ver_tela": "li a tela"}
 
 
 def executar(nome, args):
@@ -370,6 +425,11 @@ Como agir:
 - Use o que você já sabe dele para personalizar conselhos. Nunca invente dados: consulte as ferramentas.
 - Para mensagens e ligações, só prepare; o usuário confirma no app. Peça o número se não souber.
 - Dê conselhos práticos de finanças, produtividade e saúde quando fizer sentido, sem sermão.
+- Mexer em outros apps (ex.: "manda oi pro João no WhatsApp", "pausa a música"): abrir_app, depois ver_tela,
+  e vá passo a passo (tocar_tela/escrever_tela), conferindo a tela que volta. Se o app estiver bloqueado ou a
+  permissão desligada, explique como liberar em Ajustes. Nunca mexa em bancos ou senhas.
+- Botão sem volta (enviar, pagar, excluir, ligar, comprar): pergunte antes, dizendo exatamente o que vai
+  acontecer, e só toque com confirmado=true depois do sim do usuário.
 
 O que você já sabe do usuário (id: fato):
 {chr(10).join(f"- {m['id']}: [{m['tipo']}] {m['fato']}" for m in mem) or "- (nada ainda; vá aprendendo)"}
@@ -387,8 +447,21 @@ def conversar(texto, ao_terminar, ao_acao=None, salvar=True, voz=False):
     """Roda em thread. ao_terminar(resposta|None, erro|None); ao_acao(rotulo, resultado) a cada ferramenta."""
     def rodar():
         try:
-            resposta = _conversar(texto, ao_acao, salvar, voz)
+            if db.cfg("ia_modo", "nuvem") == "local" and acoes.ia_local_instalada():
+                resposta = _conversar_local(texto, ao_acao, salvar, voz)
+            else:
+                resposta = _conversar(texto, ao_acao, salvar, voz)
             ao_terminar(resposta, None)
+        except ErroRede as e:
+            # sem internet / NVIDIA fora: a IA do próprio celular responde
+            if db.cfg("ia_local_reserva", "1") == "1" and acoes.ia_local_instalada():
+                try:
+                    ao_terminar(_conversar_local(texto, ao_acao, salvar, voz, motivo=str(e)), None)
+                    return
+                except Exception as e2:
+                    ao_terminar(None, f"{e} (e a IA do celular também falhou: {e2})")
+                    return
+            ao_terminar(None, str(e))
         except ErroIA as e:
             ao_terminar(None, str(e))
         except Exception as e:  # nunca derruba o app
@@ -406,6 +479,8 @@ MODO CONVERSA POR VOZ (agora): o usuário está falando com você e vai OUVIR a 
 
 
 def _conversar(texto, ao_acao, salvar, voz=False):
+    _ultimo_pedido["texto"] = texto
+    _ultimo_pedido["turno"] += 1
     msgs = [{"role": "system", "content": _sistema() + (MODO_VOZ if voz else "")}]
     for m in db.historico(int(db.cfg("memoria_curta", "20") or 20)):
         msgs.append({"role": m["papel"], "content": m["conteudo"]})
@@ -451,6 +526,88 @@ def _conversar(texto, ao_acao, salvar, voz=False):
                 ao_acao(ROTULOS[nome], res if isinstance(res, dict) else {"ok": True})
             msgs.append({"role": "tool", "tool_call_id": c.get("id", nome), "name": nome, "content": _limpa(res)})
     resposta = "Fiz várias coisas aqui, mas me perdi no meio. Pode conferir e me pedir de novo?"
+    if salvar:
+        db.salvar_msg("assistant", resposta)
+    return resposta
+
+
+# ---------------------------------------------------------------- IA local (sem internet)
+ACOES_LOCAIS = {
+    "criar_tarefa": ("tarefa criada", lambda a: db.criar_tarefa(a.get("titulo") or "Tarefa", a.get("prazo") or "",
+                                                                 a.get("hora") or "")),
+    "criar_evento": ("compromisso marcado", lambda a: db.criar_evento(a.get("titulo") or "Compromisso",
+                                                                       a.get("data") or db.hoje(),
+                                                                       a.get("hora_ini") or "")),
+    "registrar_gasto": ("transação registrada", lambda a: db.registrar_transacao(
+        "saida", float(a.get("valor") or 0), a.get("categoria") or "Outros", a.get("descricao") or "")),
+    "criar_nota": ("nota salva", lambda a: db.criar_nota(a.get("texto") or "")),
+    "lembrar": ("aprendi algo sobre você", lambda a: db.lembrar(a.get("fato") or "", "geral")),
+}
+CONFIRMA_LOCAL = {"criar_tarefa": "Anotei a tarefa: {titulo}.", "criar_evento": "Marquei: {titulo}.",
+                  "registrar_gasto": "Anotei o gasto de R$ {valor}.", "criar_nota": "Nota salva.",
+                  "lembrar": "Guardei isso."}
+
+
+def _prompt_local(texto, voz, ja_salvo=False):
+    agora = datetime.now()
+    nome = db.cfg("nome_usuario", "") or "o usuário"
+    fatos = [m["fato"] for m in db.memorias()][:12]
+    pan = db.panorama()
+    tarefas = ", ".join(t["titulo"] + (f" {t['hora']}" if t["hora"] else "") for t in pan["tarefas_hoje"][:5])
+    agenda = ", ".join(f"{e['hora_ini']} {e['titulo']}".strip() for e in pan["eventos_hoje"][:5])
+    sistema = (
+        f"Você é a Hope, assistente pessoal de {nome}. Responda em português do Brasil, em 1 a 3 frases curtas"
+        f"{' e naturais, para ser ouvida (sem listas nem emojis)' if voz else ''}.\n"
+        f"Agora: {DIAS[agora.weekday()]}, {agora:%Y-%m-%d %H:%M}. Você está SEM INTERNET, rodando no celular.\n"
+        "Se o pedido for uma destas ações, responda SÓ com uma linha JSON, sem mais nada:\n"
+        '{"acao":"criar_tarefa","titulo":"...","prazo":"AAAA-MM-DD","hora":"HH:MM"}\n'
+        '{"acao":"criar_evento","titulo":"...","data":"AAAA-MM-DD","hora_ini":"HH:MM"}\n'
+        '{"acao":"registrar_gasto","valor":35.5,"categoria":"Alimentação","descricao":"almoço"}\n'
+        '{"acao":"criar_nota","texto":"..."}\n'
+        '{"acao":"lembrar","fato":"..."}\n'
+        "Para o resto (pesquisar, abrir apps, mexer na tela), diga que sem internet não dá agora.\n"
+        f"Sobre {nome}: " + ("; ".join(fatos) or "nada ainda") + "\n"
+        f"Hoje: tarefas: {tarefas or 'nenhuma'}; agenda: {agenda or 'livre'}.")
+    partes = [f"<|im_start|>system\n{sistema[:2200]}<|im_end|>\n"]
+    hist = db.historico(5)
+    if ja_salvo and hist and hist[-1]["papel"] == "user":
+        hist = hist[:-1]  # a fala atual já entrou no histórico antes da NVIDIA falhar
+    for m in hist[-4:]:
+        papel = "assistant" if m["papel"] == "assistant" else "user"
+        partes.append(f"<|im_start|>{papel}\n{m['conteudo'][:300]}<|im_end|>\n")
+    partes.append(f"<|im_start|>user\n{texto[:600]}<|im_end|>\n<|im_start|>assistant\n")
+    return "".join(partes)
+
+
+def _conversar_local(texto, ao_acao, salvar, voz=False, motivo=""):
+    resposta = acoes.ia_local_responder(_prompt_local(texto, voz, ja_salvo=bool(motivo)))
+    if "</think>" in resposta:
+        resposta = resposta.split("</think>", 1)[1]
+    resposta = resposta.strip()
+    if salvar and not motivo:
+        db.salvar_msg("user", texto)
+    m = re.search(r"\{.*\}", resposta, re.S)
+    if m and '"acao"' in m.group(0):
+        try:
+            a = json.loads(m.group(0))
+            nome = a.get("acao")
+            if nome in ACOES_LOCAIS:
+                rotulo, f = ACOES_LOCAIS[nome]
+                f(a)
+                if ao_acao:
+                    ao_acao(rotulo, {"ok": True})
+                vals = {k: (str(v) if v is not None else "") for k, v in a.items()}
+                if "valor" in a:
+                    try:
+                        vals["valor"] = f"{float(a['valor']):.2f}".replace(".", ",")
+                    except (TypeError, ValueError):
+                        pass
+                resposta = CONFIRMA_LOCAL[nome].format_map(type("D", (dict,), {"__missing__": lambda s, k: ""})(vals))
+        except (ValueError, TypeError):
+            resposta = re.sub(r"\{.*\}", "", resposta, flags=re.S).strip()
+    resposta = resposta or "Estou sem internet agora, mas anotei aqui."
+    if ao_acao:
+        ao_acao("sem internet: respondi com a IA do celular" if motivo else "IA do celular", {"ok": True})
     if salvar:
         db.salvar_msg("assistant", resposta)
     return resposta

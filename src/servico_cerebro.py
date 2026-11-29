@@ -95,6 +95,8 @@ class Servidor(socketserver.ThreadingTCPServer):
 def main():
     pasta = pasta_dados()
     db.abrir(pasta)
+    import lembretes
+    lembretes.iniciar(pasta)
     srv = Servidor(("127.0.0.1", 0), Atendente)
     porta = srv.server_address[1]
     arq = os.path.join(pasta, "cerebro.json")

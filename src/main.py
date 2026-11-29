@@ -85,6 +85,8 @@ class HopeApp(App):
         Window.softinput_mode = "below_target"
         self.pasta = acoes.pasta_dados(self)
         db.abrir(self.pasta)
+        import lembretes
+        lembretes.iniciar(self.pasta)  # reagenda os lembretes a cada mudança na agenda
         from telas.ajustes import TelaAjustes
         from telas.financas import TelaFinancas
         from telas.habitos import TelaHabitos
