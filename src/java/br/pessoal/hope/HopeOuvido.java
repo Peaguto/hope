@@ -318,8 +318,11 @@ public final class HopeOuvido {
         CHAMADAS.put("OI", new String[]{"OI", "OY", "HI", "HOY"});
         CHAMADAS.put("HEY", new String[]{"HEY", "HI", "EI"});
         CHAMADAS.put("AI", new String[]{"AI", "HI", "EI"});
-        CHAMADAS.put("OLA", new String[]{"OLA", "HOLA", "HELLO"});
+        CHAMADAS.put("OLA", new String[]{"OLA", "LA", "HOLA", "HELLO", "OLLA"});
     }
+
+    /** Sons de chamada que o modelo (em inglês) costuma ouvir quando um brasileiro chama alguém. */
+    static final String[] CHAMADAS_GERAIS = {"LA", "OH", "HEY", "HI"};
 
     /** Jeitos de um brasileiro pronunciar o nome, escritos como o modelo (em inglês) ouviria. */
     static List<String> jeitos(String nome) {
@@ -344,7 +347,13 @@ public final class HopeOuvido {
         List<String> saida = new ArrayList<>();
         if (p.length == 0 || p[0].isEmpty()) return saida;
         boolean comChamada = p.length >= 2;
-        String[] chamadas = comChamada ? CHAMADAS.getOrDefault(p[0], new String[]{p[0]}) : new String[]{""};
+        List<String> chamadas = new ArrayList<>();
+        if (comChamada) {
+            for (String c : CHAMADAS.getOrDefault(p[0], new String[]{p[0]})) if (!chamadas.contains(c)) chamadas.add(c);
+            for (String c : CHAMADAS_GERAIS) if (!chamadas.contains(c)) chamadas.add(c);
+        } else {
+            chamadas.add("");
+        }
         int iniResto = comChamada ? 1 : 0;
         StringBuilder meio = new StringBuilder();
         for (int i = iniResto; i < p.length - 1; i++) meio.append(p[i]).append(' ');
@@ -355,6 +364,12 @@ public final class HopeOuvido {
             }
         }
         return saida;
+    }
+
+    /** Só o nome (sem a chamada): plano B da calibragem, com exigência maior. */
+    static List<String> soNome(String frase) {
+        String[] p = normalizar(frase).split(" ");
+        return p.length >= 2 ? jeitos(p[p.length - 1]) : new ArrayList<>();
     }
 
     static String linhaKw(String variante, float limiar) {
@@ -727,6 +742,36 @@ public final class HopeOuvido {
                 }
             }
             String qualidade = "boa";
+            if (escolhidas.length() == 0 && !soNome(frase).isEmpty()) {
+                // a chamada ("olá", "ei"...) não bateu: tenta só o nome, exigindo mais para não disparar à toa
+                List<String> nomes = soNome(frase);
+                int f2 = 0;
+                Map<String, float[]> notasN = new LinkedHashMap<>();
+                for (String v : nomes) {
+                    float[] m = new float[3];
+                    for (int i = 0; i < 3; i++) m[i] = quantoBate(g[i], v);
+                    notasN.put(v, m);
+                    progresso = "testando só o nome (" + (++f2) + " de " + nomes.size() + ")";
+                    Log.i("HopeOuvido", "calibragem (só nome) " + v + ": " + m[0] + " " + m[1] + " " + m[2]);
+                }
+                List<Map.Entry<String, float[]>> ordemN = new ArrayList<>(notasN.entrySet());
+                ordemN.sort((a, b) -> Float.compare(soma(b.getValue()), soma(a.getValue())));
+                for (Map.Entry<String, float[]> e : ordemN) {
+                    int det = 0;
+                    float menor = 1f;
+                    for (float x : e.getValue()) {
+                        if (x > 0) {
+                            det++;
+                            menor = Math.min(menor, x);
+                        }
+                    }
+                    if (det >= 2 && escolhidas.length() < 2 && menor >= 0.2f) {
+                        escolhidas.put(e.getKey(), Math.max(0.25f, menor * 0.85f));
+                        acertos = Math.max(acertos, det);
+                    }
+                }
+                if (escolhidas.length() > 0) qualidade = "boa";
+            }
             if (escolhidas.length() == 0) {
                 Map.Entry<String, float[]> melhor = ordem.get(0);
                 float maior = 0f;
