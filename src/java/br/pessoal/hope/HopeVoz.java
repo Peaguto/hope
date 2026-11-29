@@ -169,7 +169,7 @@ public class HopeVoz {
             } catch (Throwable ignored) {
             }
             if (tts != null) main.post(() -> tts.stop());
-            HopeTts.falar(texto, sid, velocidade, 6, HopeVoz::emitir);
+            HopeTts.falar(texto, sid, velocidade, 4, HopeVoz::emitir);
             return;
         }
         main.post(() -> {

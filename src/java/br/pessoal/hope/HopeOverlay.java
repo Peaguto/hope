@@ -582,8 +582,10 @@ public class HopeOverlay {
             String txt;
             boolean erro = false;
             StringBuilder chips = new StringBuilder();
+            long inicio = System.currentTimeMillis();
             try {
                 JSONObject r = Cerebro.conversar(ctx, t);
+                android.util.Log.i("HopeOverlay", "IA respondeu em " + (System.currentTimeMillis() - inicio) + " ms");
                 txt = r.optString("resposta", "");
                 String e = r.optString("erro", "");
                 JSONArray a = r.optJSONArray("acoes");
