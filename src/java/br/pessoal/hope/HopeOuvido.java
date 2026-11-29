@@ -167,7 +167,14 @@ public final class HopeOuvido {
             cfg.setFeatConfig(fc);
             cfg.setModelConfig(mc);
             cfg.setMaxActivePaths(4);
-            cfg.setKeywordsFile("");
+            // o detector exige um arquivo de palavras para ligar; as de verdade vão em cada escuta (createStream)
+            File inicial = new File(k, "keywords.txt");
+            if (!inicial.exists()) {
+                try (OutputStream o = new FileOutputStream(inicial)) {
+                    o.write("▁HE Y ▁HO PE @HEY_HOPE\n".getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            cfg.setKeywordsFile(inicial.getAbsolutePath());
             cfg.setKeywordsScore(1.5f);
             cfg.setKeywordsThreshold(LIMIAR_PADRAO);
             cfg.setNumTrailingBlanks(1);
