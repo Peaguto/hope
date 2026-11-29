@@ -132,7 +132,8 @@ class TelaAjustes(Tela):
         k.add_widget(texto("A frase é reconhecida no próprio celular (o áudio não sai do aparelho). Funciona sem "
                            "conta nenhuma, pelo motor livre Vosk; na 1ª vez ele baixa o modelo de voz em português "
                            "(31 MB, precisa de internet). Depois, toque em \"Calibrar com a minha voz\".", 12, "sub"))
-        k.add_widget(texto("Frase de ativação (escreva como se fala; ex.: ei hope, ei rôupi)", 12, "sub"))
+        k.add_widget(texto("Frase de ativação. Recomendado: \"ei hope\" (só \"hope\" dispara também quando você "
+                           "fala \"roupa\" numa conversa)", 12, "sub"))
         c_frase = Campo(text=db.cfg("ei_hope_frase", "ei hope"))
         k.add_widget(c_frase)
         gat = acoes.ei_hope_gatilhos()

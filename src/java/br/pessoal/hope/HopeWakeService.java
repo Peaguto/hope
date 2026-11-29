@@ -425,21 +425,71 @@ public class HopeWakeService extends Service {
         return n;
     }
 
+    /** Jeitos comuns de o reconhecedor em português escrever "hope" (dito "rôupi"). */
+    static final String[] VARIANTES_HOPE = {"hope", "rope", "roupa", "roupe", "roup", "rop", "hop", "hopi",
+            "ropi", "roupi", "ope", "houpe", "hupe", "rupe", "robe", "rofe"};
+    static final String[] CHAMADAS = {"", "ei ", "hey ", "e ", "ai ", "oi "};
+
     private List<String> listaGatilhos() {
         SharedPreferences p = prefs(this);
         List<String> l = new ArrayList<>();
+        String frase = normalizar(p.getString("frase", "ei hope"));
+        boolean fraseComChamada = frase.contains(" ");
         for (String g : (p.getString("gatilhos", "") + "\n" + p.getString("frase", "ei hope")).split("\n")) {
             String n = normalizar(g);
-            if (n.length() >= 3 && !l.contains(n)) l.add(n);
+            if (n.length() < 3) continue;
+            if (fraseComChamada && !n.contains(" ")) {
+                // frase "ei hope": palavra aprendida sozinha ("roupa") só vale com a chamada antes
+                for (String c : CHAMADAS) {
+                    if (!c.isEmpty() && !l.contains(c + n)) l.add(c + n);
+                }
+            } else if (!l.contains(n)) {
+                l.add(n);
+            }
         }
-        if (p.getString("gatilhos", "").trim().isEmpty()) {
-            // sem calibração: jeitos comuns de o reconhecedor em português escrever "ei hope"
-            for (String v : new String[]{"ei hope", "hey hope", "ei rope", "ei roupa", "ei rop", "ei hop",
-                    "ei ope", "e rope", "ai rope", "ei roupe", "ei houpe"}) {
-                if (!l.contains(v)) l.add(v);
+        // a frase fala "hope"? inclui sempre as variações comuns (com ou sem "ei" na frente)
+        if (frase.endsWith("hope") || frase.contains("rope") || frase.contains("roup")) {
+            boolean comEi = frase.contains(" ");
+            for (String v : VARIANTES_HOPE) {
+                for (String c : CHAMADAS) {
+                    if (comEi && c.isEmpty()) continue;  // frase "ei hope": exige a chamada antes
+                    String g = (c + v).trim();
+                    if (!l.contains(g)) l.add(g);
+                }
             }
         }
         return l;
+    }
+
+    static int distancia(String a, String b) {
+        int[] ant = new int[b.length() + 1], cur = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) ant[j] = j;
+        for (int i = 1; i <= a.length(); i++) {
+            cur[0] = i;
+            for (int j = 1; j <= b.length(); j++) {
+                int custo = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                cur[j] = Math.min(Math.min(cur[j - 1] + 1, ant[j] + 1), ant[j - 1] + custo);
+            }
+            int[] t = ant; ant = cur; cur = t;
+        }
+        return ant[b.length()];
+    }
+
+    /** O trecho ouvido "bate" com o gatilho? Exato ou muito parecido (1 letra de diferença em 5+). */
+    static boolean parecido(String trecho, String gatilho) {
+        if (trecho.equals(gatilho)) return true;
+        String[] a = trecho.split(" "), b = gatilho.split(" ");
+        if (a.length != b.length) return false;
+        if (b.length > 1) {
+            // "ei hope": a chamada ("ei", "hey", "oi"...) tem que ser exata; só o "hope" pode variar
+            for (int i = 0; i < b.length - 1; i++) {
+                if (!a[i].equals(b[i])) return false;
+            }
+            return parecido(a[a.length - 1], b[b.length - 1]);
+        }
+        int maior = Math.max(trecho.length(), gatilho.length());
+        if (maior < 5) return false;  // palavras curtas: só exata, senão dispara à toa
+        return distancia(trecho, gatilho) <= (maior >= 9 ? 2 : 1);
     }
 
     private void analisar(String texto, boolean fim) {
@@ -454,14 +504,25 @@ public class HopeWakeService extends Service {
             }
             return;
         }
-        String comEspacos = " " + t + " ";
-        for (String g : listaGatilhos()) {
-            if (comEspacos.contains(" " + g + " ")) {
-                long agora = System.currentTimeMillis();
-                if (agora - ultimaDeteccao < 4000) return;
-                ultimaDeteccao = agora;
-                main.post(this::ouviu);
-                return;
+        // olha só as últimas palavras ditas (a chamada costuma estar no fim do que foi ouvido)
+        String[] palavras = t.split(" ");
+        int de = Math.max(0, palavras.length - 4);
+        List<String> gatilhos = listaGatilhos();
+        for (int i = de; i < palavras.length; i++) {
+            StringBuilder trecho = new StringBuilder();
+            for (int j = i; j < Math.min(palavras.length, i + 3); j++) {
+                if (trecho.length() > 0) trecho.append(' ');
+                trecho.append(palavras[j]);
+                String tr = trecho.toString();
+                for (String g : gatilhos) {
+                    if (parecido(tr, g)) {
+                        long agora = System.currentTimeMillis();
+                        if (agora - ultimaDeteccao < 4000) return;
+                        ultimaDeteccao = agora;
+                        main.post(this::ouviu);
+                        return;
+                    }
+                }
             }
         }
     }

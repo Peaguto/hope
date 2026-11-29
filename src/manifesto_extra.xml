@@ -20,10 +20,13 @@
                  android:foregroundServiceType="microphone" />
 
         <!-- assistente padrão do Android (segurar home/ligar) -->
+        <!-- taskAffinity vazio: roda numa tarefa própria, sem trazer a tela da Hope para a frente -->
         <activity android:name="br.pessoal.hope.AssistActivity"
                   android:exported="true"
                   android:excludeFromRecents="true"
                   android:noHistory="true"
+                  android:taskAffinity=""
+                  android:launchMode="singleInstance"
                   android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />

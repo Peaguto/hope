@@ -200,6 +200,7 @@ public class HopeOverlay {
     private TextView botao(String t, int cor, View.OnClickListener ao) {
         TextView b = texto(t, 14, TEXTO, true);
         b.setGravity(Gravity.CENTER);
+        b.setSingleLine(true);
         b.setBackground(fundo(cor, 14));
         b.setPadding(dp(14), dp(10), dp(14), dp(10));
         b.setOnClickListener(ao);
@@ -294,7 +295,7 @@ public class HopeOverlay {
 
         LinearLayout rodape = new LinearLayout(ctx);
         rodape.setPadding(0, dp(8), 0, 0);
-        rodape.addView(botao("🎧  Conversa contínua", CARD2, v -> modoConversa()), lpLinha(0, dp(44), 1.3f));
+        rodape.addView(botao("🎧 Conversa", CARD2, v -> modoConversa()), lpLinha(0, dp(44), 1.3f));
         rodape.addView(botao("Abrir a Hope", CARD2, v -> abrirApp()), lpLinha(0, dp(44), 1f));
         rodape.addView(botao("✕", CARD2, v -> fechar()), lpLinha(dp(44), dp(44), 0));
         col.addView(rodape);
@@ -542,7 +543,7 @@ public class HopeOverlay {
         }
         silencios = 0;
         definirEstado("parado");
-        if ("popup".equals(modo) && !digitando) main.postDelayed(autoFechar, 15000);
+        if ("popup".equals(modo) && !digitando) main.postDelayed(autoFechar, 25000);
     }
 
     private void enviarDigitado() {
