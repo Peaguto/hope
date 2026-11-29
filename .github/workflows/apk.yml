@@ -55,6 +55,12 @@ jobs:
           zip -q -d src/libs/sherpa-onnx.aar 'jni/x86/*' 'jni/x86_64/*'
           unzip -l src/libs/sherpa-onnx.aar | grep '\.so'
 
+      - name: Memória para o Gradle
+        # o APK ficou grande (IA local, voz, detector): o empacotamento estourava a memória padrão
+        run: |
+          mkdir -p ~/.gradle
+          echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" >> ~/.gradle/gradle.properties
+
       - name: Compilar o APK
         working-directory: src
         run: yes | buildozer android debug
