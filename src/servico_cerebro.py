@@ -95,6 +95,13 @@ class Servidor(socketserver.ThreadingTCPServer):
 def main():
     pasta = pasta_dados()
     db.abrir(pasta)
+    # carrega tudo AQUI, antes de abrir threads: se o servidor ou os lembretes importassem acoes/ia ao
+    # mesmo tempo, uma das threads recebia o módulo pela metade ("acoes has no attribute tela_ler")
+    try:
+        import acoes  # noqa: F401
+        import ia  # noqa: F401
+    except Exception as e:
+        print(f"[cerebro] aviso ao carregar a IA: {e}")
     import lembretes
     lembretes.iniciar(pasta)
     srv = Servidor(("127.0.0.1", 0), Atendente)
@@ -105,11 +112,6 @@ def main():
     os.replace(arq + ".tmp", arq)
     print(f"[cerebro] pronto na porta {porta}")
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    # adianta o carregamento da IA para o 1º pedido responder mais rápido
-    try:
-        import ia  # noqa: F401
-    except Exception as e:
-        print(f"[cerebro] aviso ao carregar a IA: {e}")
     while time.time() - ultimo_uso < OCIOSO_MAX:
         time.sleep(5)
     print("[cerebro] sem uso, desligando")
