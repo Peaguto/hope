@@ -121,6 +121,7 @@ public class HopeVoz {
                 i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.getPackageName());
                 i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500);
                 i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200);
+                sr.cancel();  // se ainda havia uma escuta aberta, encerra antes (evita "ocupado")
                 sr.startListening(i);
             } catch (Throwable e) {
                 emitir("erro", "99");

@@ -93,6 +93,7 @@ public class HopeOverlay {
     private String estado = "parado";
     private String parcial = "";
     private int silencios = 0;
+    private int tentativas = 0;  // nova tentativa após erro passageiro do reconhecedor
     private boolean encerrando = false;
     private boolean ativo = true;
     private boolean digitando = false;
@@ -329,12 +330,17 @@ public class HopeOverlay {
         lin.addView(legenda, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         cc = botao("CC", prefs.getBoolean("legenda", true) ? PRI : CARD2, v -> alternarLegenda());
         cc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        cc.setPadding(0, 0, 0, 0);
         lin.addView(cc, lpLinha(dp(40), dp(40), 0));
-        lin.addView(botao("⤢", CARD2, v -> {
+        TextView expandir = botao("⤢", CARD2, v -> {
             montarPopup();
             atualizarJanela();
-        }), lpLinha(dp(40), dp(40), 0));
-        lin.addView(botao("✕", CARD2, v -> fechar()), lpLinha(dp(40), dp(40), 0));
+        });
+        expandir.setPadding(0, 0, 0, 0);
+        lin.addView(expandir, lpLinha(dp(40), dp(40), 0));
+        TextView sair = botao("✕", CARD2, v -> fechar());
+        sair.setPadding(0, 0, 0, 0);
+        lin.addView(sair, lpLinha(dp(40), dp(40), 0));
         FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         fp.setMargins(dp(12), 0, dp(12), dp(14));
@@ -360,7 +366,7 @@ public class HopeOverlay {
         main.removeCallbacks(autoFechar);
         montarPilula();
         atualizarJanela();
-        if (!"pensando".equals(estado) && !"falando".equals(estado)) ouvir();
+        if ("parado".equals(estado)) ouvir();
     }
 
     private void alternarLegenda() {
@@ -490,6 +496,7 @@ public class HopeOverlay {
                 }
                 break;
             case "final":
+                tentativas = 0;
                 if ("ouvindo".equals(estado)) {
                     main.removeCallbacks(planoB);
                     String t = !txt.trim().isEmpty() ? txt.trim() : parcial.trim();
@@ -503,6 +510,7 @@ public class HopeOverlay {
                     if (("6".equals(txt) || "7".equals(txt)) && !parcial.trim().isEmpty()) enviarParcial();
                     else if ("6".equals(txt) || "7".equals(txt)) silencio();
                     else if ("8".equals(txt)) main.postDelayed(this::ouvir, 600);
+                    else if (!"9".equals(txt) && tentativas++ < 1) main.postDelayed(this::ouvir, 600);
                     else {
                         definirEstado("parado");
                         String m = "9".equals(txt) ? "A Hope precisa da permissão do microfone"
