@@ -260,6 +260,8 @@ FERRAMENTAS = [
 ]
 
 
+PEDE_TELA = re.compile(r"\b(tela|telinha|est[aá]s? vendo|t[aá] vendo|enxerg\w*|o que (tem|aparece|est[aá]|t[aá]) "
+                       r"(aqui|a[ií]|aberto)|l[eê] (isso|isto|pra mim|aqui))\b", re.I)
 _ultimo_pedido = {"texto": "", "turno": 0}
 # botão sem volta que a Hope perguntou se pode tocar (e em que fala do usuário ela perguntou)
 _pendente = {"botao": None, "turno": -1}
@@ -486,7 +488,14 @@ def _conversar(texto, ao_acao, salvar, voz=False):
     msgs = [{"role": "system", "content": _sistema() + (MODO_VOZ if voz else "")}]
     for m in db.historico(int(db.cfg("memoria_curta", "20") or 20)):
         msgs.append({"role": m["papel"], "content": m["conteudo"]})
-    msgs.append({"role": "user", "content": texto})
+    conteudo = texto
+    if PEDE_TELA.search(texto):
+        # pergunta sobre a tela: o próprio app lê agora e entrega junto (não depende de a IA lembrar de chamar)
+        r = executar("ver_tela", {})
+        print(f"[ia] ver_tela automático: {'ok' if isinstance(r, dict) and r.get('ok') else 'ERRO'}")
+        conteudo = (texto + "\n\n[Leitura da tela feita agora pelo app (ver_tela). Use isto e ignore erros de "
+                    "tela de mensagens anteriores: " + _limpa(r, 5000) + "]")
+    msgs.append({"role": "user", "content": conteudo})
     if salvar:
         db.salvar_msg("user", texto)
 
