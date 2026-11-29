@@ -40,6 +40,23 @@ if ANDROID:
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         _ctx().startActivity(intent)
 
+    # O pyjnius só acha as classes da Hope a partir da thread principal (nas outras threads ele usa o
+    # carregador do sistema). Carrega todas aqui, na importação, e as threads usam a cópia guardada.
+    _CLASSES = {}
+
+    def _classe(nome):
+        c = _CLASSES.get(nome)
+        if c is None:
+            c = _CLASSES[nome] = autoclass("br.pessoal.hope." + nome)
+        return c
+
+    for _n in ("HopeWakeService", "HopeContexto", "HopeLembretes", "HopeOlhos", "HopeLocal", "HopeTts",
+               "HopeVoz", "HopeOverlay", "Avisos"):
+        try:
+            _classe(_n)
+        except Exception as _e:
+            print(f"[acoes] não carreguei {_n}: {_e}")
+
 
 def _sim(txt):
     return {"ok": True, "simulado": True, "feito": f"[PC, simulado] {txt}"}
@@ -361,7 +378,7 @@ def pasta_dados(app):
 
 
 def _wake():
-    return autoclass("br.pessoal.hope.HopeWakeService")
+    return _classe("HopeWakeService")
 
 
 def ei_hope_ligar(chave, frase="ei hope", sensibilidade=0.6):
@@ -549,7 +566,7 @@ def pedir_permissoes():
 
 # ---------------------------------------------------------------- falar sozinha (contexto)
 def _contexto():
-    return autoclass("br.pessoal.hope.HopeContexto")
+    return _classe("HopeContexto")
 
 
 def contexto_resumo():
@@ -614,7 +631,7 @@ def falar_sozinha(completo, discreto=""):
     if not ANDROID:
         return
     try:
-        autoclass("br.pessoal.hope.HopeLembretes").falarSozinha(_ctx(), completo, discreto or "")
+        _classe("HopeLembretes").falarSozinha(_ctx(), completo, discreto or "")
     except Exception:
         pass
 
@@ -695,7 +712,7 @@ def olhos_apps():
                 ("com.android.chrome", "Chrome", True, False)]
     try:
         out = []
-        for linha in str(autoclass("br.pessoal.hope.HopeOlhos").appsParaAjustes(_ctx()) or "").splitlines():
+        for linha in str(_classe("HopeOlhos").appsParaAjustes(_ctx()) or "").splitlines():
             p = linha.split("|")
             if len(p) == 4:
                 out.append((p[0], p[1], p[2] == "1", p[3] == "1"))
@@ -713,7 +730,7 @@ def olhos_cfg(modo=None, permitidos=None, bloqueados=None):
         atual = _olhos_pc
     else:
         try:
-            O = autoclass("br.pessoal.hope.HopeOlhos")
+            O = _classe("HopeOlhos")
             p = O.prefs(_ctx())
             atual = {"modo": str(p.getString("modo", "todos")),
                      "permitidos": {x for x in str(p.getString("permitidos", "")).split(",") if x},
@@ -728,7 +745,7 @@ def olhos_cfg(modo=None, permitidos=None, bloqueados=None):
             atual["bloqueados"] = set(bloqueados)
         if ANDROID:
             try:
-                autoclass("br.pessoal.hope.HopeOlhos").configurar(
+                _classe("HopeOlhos").configurar(
                     _ctx(), atual["modo"], ",".join(sorted(atual["permitidos"])),
                     ",".join(sorted(atual["bloqueados"])))
             except Exception:
@@ -738,7 +755,7 @@ def olhos_cfg(modo=None, permitidos=None, bloqueados=None):
 
 # ---------------------------------------------------------------- IA local (Qwen no celular)
 def _local():
-    return autoclass("br.pessoal.hope.HopeLocal")
+    return _classe("HopeLocal")
 
 
 def ia_local_estado():
@@ -791,6 +808,6 @@ def wifi():
     if not ANDROID:
         return True
     try:
-        return bool(autoclass("br.pessoal.hope.HopeTts").wifi(_ctx()))
+        return bool(_classe("HopeTts").wifi(_ctx()))
     except Exception:
         return False

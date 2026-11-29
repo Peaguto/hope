@@ -15,6 +15,7 @@ import db  # noqa: E402
 
 PythonService = autoclass("org.kivy.android.PythonService")
 Avisos = autoclass("br.pessoal.hope.Avisos")
+HopeLembretes = autoclass("br.pessoal.hope.HopeLembretes")
 
 
 def pasta_dados():
@@ -34,7 +35,7 @@ def main():
         if db.cfg("captura_falar", "1") == "1":
             try:
                 completa, discreta = captura.frase_falada(r)
-                autoclass("br.pessoal.hope.HopeLembretes").falarSozinha(servico, completa, discreta)
+                HopeLembretes.falarSozinha(servico, completa, discreta)
             except Exception as e:
                 print(f"[captura] não deu para falar: {e}")
 

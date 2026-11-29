@@ -14,6 +14,7 @@ import threading
 from kivy.clock import Clock
 
 import db
+import acoes
 from acoes import ANDROID
 
 ERROS = {"1": "rede", "2": "rede", "3": "áudio", "4": "servidor", "5": "cliente", "6": "silêncio",
@@ -108,7 +109,7 @@ def sincronizar_nativo():
         return
     try:
         nome, vel, tom = config()
-        autoclass("br.pessoal.hope.HopeOverlay").config(PythonActivity.mActivity, nome or "", float(vel), float(tom),
+        acoes._classe("HopeOverlay").config(PythonActivity.mActivity, nome or "", float(vel), float(tom),
                                                         db.cfg("nome_usuario", ""))
     except Exception as e:
         print("[voz] não sincronizei com o pop-up:", e)
@@ -124,7 +125,7 @@ def neural_estado():
     if not ANDROID:
         return ("pc", 0, "")
     try:
-        e, p, d = (str(autoclass("br.pessoal.hope.HopeTts").estado()).split("|", 2) + ["", ""])[:3]
+        e, p, d = (str(acoes._classe("HopeTts").estado()).split("|", 2) + ["", ""])[:3]
         return (e, int(p or 0), d)
     except Exception as ex:
         return ("erro", 0, str(ex))
@@ -135,7 +136,7 @@ def neural_preparar(so_wifi=False):
     if not ANDROID:
         return False
     try:
-        T = autoclass("br.pessoal.hope.HopeTts")
+        T = acoes._classe("HopeTts")
         ctx = PythonActivity.mActivity
         if so_wifi and not T.instalado(ctx) and not T.wifi(ctx):
             return False

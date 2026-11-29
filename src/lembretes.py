@@ -109,9 +109,8 @@ def sincronizar():
         print(f"[lembretes] erro ao calcular: {e}")
         return 0
     try:
-        from jnius import autoclass
         import acoes
-        return int(autoclass("br.pessoal.hope.HopeLembretes").sincronizar(acoes._ctx()))
+        return int(acoes._classe("HopeLembretes").sincronizar(acoes._ctx()))
     except Exception as e:
         print(f"[lembretes] (sem Android) {len(itens)} lembretes calculados: {e}")
         return len(itens)
