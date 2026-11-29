@@ -549,6 +549,14 @@ FERRAMENTAS_TELA = {"abrir_app", "ver_tela", "tocar_tela", "escrever_tela", "rol
                     "compartilhar", "abrir_config"}
 PEDE_APP = re.compile(r"\b(manda|mande|envia|envie|abre|abra|abrir|toca|toque|clica|clique|pesquisa|procura|"
                       r"posta|curte|responde|liga pr|whats|instagram|spotify|youtube|chrome|app)\w*", re.I)
+# a resposta diz que fez/viu algo no celular? (se nenhuma ferramenta rodou, é invenção do modelo)
+AFIRMA_ACAO = re.compile(r"\b(abri|abriu|abrindo|t[oô] vendo|t[aá] vendo|estou vendo|vendo a tela|vejo|toquei|"
+                         r"tocou|cliquei|mandei|mandou|enviei|enviou|escrevi|escreveu|liguei|pesquisei|"
+                         r"est[aá] aberto|t[aá] aberto|na aba|aparece na tela)\b", re.I)
+AVISO_INVENTOU = ("[Aviso do app, não do usuário: você disse que fez ou viu algo no celular, mas NÃO chamou "
+                  "nenhuma ferramenta, então isso não aconteceu. Faça de verdade agora chamando as ferramentas "
+                  "(abrir_app, mensagem, ver_tela, tocar_tela...). Se não der, diga com sinceridade que não fez.]")
+
 MODO_BLOQUEADO = """
 
 CELULAR BLOQUEADO AGORA: o usuário falou a senha de voz, mas o celular continua bloqueado. Você só pode usar o
@@ -575,10 +583,13 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False):
     for m in db.historico(int(db.cfg("memoria_curta", "20") or 20)):
         msgs.append({"role": m["papel"], "content": m["conteudo"]})
     conteudo = texto
+    usou_ferramenta = False
+    cobrancas = 0
     if PEDE_TELA.search(texto) and not bloqueado:
         # pergunta sobre a tela: o próprio app lê agora e entrega junto (não depende de a IA lembrar de chamar)
         r = executar("ver_tela", {})
         print(f"[ia] ver_tela automático: {'ok' if isinstance(r, dict) and r.get('ok') else 'ERRO'}")
+        usou_ferramenta = True
         conteudo = (texto + "\n\n[Leitura da tela feita agora pelo app (ver_tela). Use isto e ignore erros de "
                     "tela de mensagens anteriores: " + _limpa(r, 5000) + "]")
     msgs.append({"role": "user", "content": conteudo})
@@ -626,6 +637,17 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False):
             if "</think>" in resposta:
                 resposta = resposta.split("</think>", 1)[1].strip()
             resposta = resposta or "Feito."
+            if not usou_ferramenta and not bloqueado and AFIRMA_ACAO.search(resposta):
+                if cobrancas < 2:
+                    # o modelo disse que fez sem fazer: cobra e obriga a usar as ferramentas
+                    print("[ia] resposta afirmava uma ação sem ferramenta: cobrando o modelo")
+                    cobrancas += 1
+                    agente = True
+                    msgs.append({"role": "assistant", "content": resposta})
+                    msgs.append({"role": "user", "content": AVISO_INVENTOU})
+                    continue
+                resposta = ("Não consegui fazer isso agora: eu não cheguei a abrir nem ver o app de verdade. "
+                            "Pode me pedir de novo?")
             progresso["passo"] = ""
             if bloqueado and resposta.startswith("[DESBLOQUEAR]"):
                 resposta = resposta.replace("[DESBLOQUEAR]", "", 1).strip() or "Desbloqueie que eu continuo."
@@ -641,6 +663,7 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False):
             except json.JSONDecodeError:
                 args = {}
             progresso["passo"] = _descreve_passo(nome, args)
+            usou_ferramenta = True
             if nome in FERRAMENTAS_TELA:
                 agente = True  # mexeu em app: segue com o modelo forte e mais passos
             if bloqueado and nome in FERRAMENTAS_TELA:
