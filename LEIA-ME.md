@@ -94,6 +94,11 @@ A assinatura fixa (`assinatura/debug.keystore`) deixa instalar uma versão nova 
 | `HopeWakeService.java` | "Ei Hope" com o Porcupine 4.0.2: na 1ª vez baixa o modelo em português e treina a frase pela API; ao ouvir, abre a Hope por cima já escutando e, ao fechar, volta para o app em que você estava |
 | `AssistActivity.java` | Faz a Hope aparecer em "App assistente digital" (segurar home/ligar) |
 | `Avisos.java` | Notificações da Hope |
+| `HopeLembretes.java` / `HopeBoot.java` | Alarmes dos lembretes (calculados por `lembretes.py`), refeitos quando o celular liga |
+| `HopeContexto.java` / `HopeFala.java` | Decide se a Hope pode falar sozinha agora e fala (pausa o "Ei Hope" e abaixa a música) |
+| `HopeOlhos.java` | Acessibilidade: lê a tela e toca/escreve/rola nos apps permitidos (socket local com senha) |
+| `HopeLocal.java` | IA do celular: Qwen 2.5 1.5B via MediaPipe, reserva quando a NVIDIA não responde |
+| `HopeTexto.java` | Prepara o texto para a voz neural (números, valores, horas e datas por extenso) |
 | `manifesto_extra.xml` | Declara os serviços e a atividade no AndroidManifest |
 
 ### Depois de instalar, em Ajustes da Hope
@@ -111,8 +116,28 @@ A assinatura fixa (`assinatura/debug.keystore`) deixa instalar uma versão nova 
 - Avisos chegados com a Hope sem permissão de rodar em segundo plano ficam na fila e são anotados
   quando você abrir o app.
 
+### Falar sozinha e lembretes (0.7)
+Avisa os compromissos (X minutos antes), as tarefas com horário e dá o resumo do dia de manhã; também
+fala quando anota um gasto. Só fala quando faz sentido: fica quieta no horário de silêncio (padrão
+23h às 7h), no "Não perturbe", em ligações e com o celular no silencioso. No fone com fio ou num
+Bluetooth marcado como "fone" fala tudo; com o som aberto (alto-falante, caixa, carro) fala a versão
+discreta, sem valores nem nomes. Tudo em Ajustes > Falar sozinha e lembretes.
+
+### Ver a tela e mexer em apps (0.7)
+Serviço de acessibilidade (Ajustes > Ver a tela > Ligar em Acessibilidade). A IA ganha `ver_tela`,
+`tocar_tela`, `escrever_tela`, `rolar_tela` e `botao_sistema`. Bancos, carteiras, senhas,
+Configurações e a tela de bloqueio ficam bloqueados por padrão (dá para escolher app por app). Campos
+de senha nunca são lidos nem preenchidos. Botões sem volta (enviar, pagar, excluir, ligar...) só são
+tocados se a Hope perguntou antes e você respondeu "sim" na fala seguinte: a regra fica no código
+(`ia._tocar` + `HopeOlhos.semVolta`), não depende da IA obedecer.
+
+### IA do celular, sem internet (0.7)
+Qwen 2.5 1.5B Instruct (1,6 GB, baixado uma vez com Wi-Fi, em Ajustes). Quando a NVIDIA não responde
+(sem sinal, erro 5xx, limite 429, demora), a Hope responde com ela e ainda anota tarefas,
+compromissos, gastos, notas e memórias. Opção de usar sempre (modo offline).
+
 ### Próximos passos possíveis
-Lembretes com notificação para tarefas e contas; widget na tela inicial.
+"Ei Hope" com a tela bloqueada; widget na tela inicial; perceber o barulho do ambiente antes de falar.
 
 ## Arquivos
 
