@@ -5,7 +5,7 @@ package.domain = br.pessoal
 source.dir = .
 source.include_exts = py,png,ttf,txt,json
 source.exclude_dirs = __pycache__,bin,.buildozer,java,libs
-version = 0.6.5
+version = 0.6.6
 requirements = python3,kivy==2.3.1,filetype,pyjnius,android,certifi
 presplash.color = #0F1115
 orientation = portrait

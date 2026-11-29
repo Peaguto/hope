@@ -43,6 +43,8 @@ public class HopeTts {
     static final String URL_MODELO = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/"
             + "sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2";
     static final String PASTA = "supertonic";
+    static final int PASSOS_PRIMEIRO = 5;  // 1º trecho: rápido para começar a falar logo
+    static final int PASSOS_DEPOIS = 8;    // demais trechos: gerados enquanto o anterior toca
 
     public interface Ouvinte {
         void evento(String tipo, String texto);
@@ -221,11 +223,16 @@ public class HopeTts {
             Thread tocador = new Thread(() -> tocar(sr, prontos, ACABOU, fim, ouvinte, t0));
             tocador.start();
             try {
-                GenerationConfig g = configGeracao(sid, velocidade, passos);
-                List<String> partes = trechos(texto);
+                // acima de ~1.2 a voz neural começa a "engolir" sílabas: suaviza a velocidade escolhida
+                float v = Math.max(0.8f, Math.min(1.2f, 1f + (velocidade - 1f) * 0.5f));
+                // 1º trecho com menos passos (começa logo); os seguintes são gerados enquanto o 1º toca,
+                // então dá para usar mais passos e a dicção fica mais limpa
+                GenerationConfig rapido = configGeracao(sid, v, passos);
+                GenerationConfig caprichado = configGeracao(sid, v, Math.max(passos, PASSOS_DEPOIS));
+                List<String> partes = trechos(HopeTexto.preparar(texto));
                 for (int i = 0; i < partes.size() && !cancelar; i++) {
                     long a = System.currentTimeMillis();
-                    float[] amostras = tts.generateWithConfig(partes.get(i), g).getSamples();
+                    float[] amostras = tts.generateWithConfig(partes.get(i), i == 0 ? rapido : caprichado).getSamples();
                     Log.i("HopeTts", "trecho " + (i + 1) + "/" + partes.size() + " (" + partes.get(i).length()
                             + " letras): gerado em " + (System.currentTimeMillis() - a) + " ms, "
                             + (amostras.length * 1000L / sr) + " ms de fala");
