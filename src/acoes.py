@@ -50,7 +50,7 @@ if ANDROID:
             c = _CLASSES[nome] = autoclass("br.pessoal.hope." + nome)
         return c
 
-    for _n in ("HopeWakeService", "HopeOuvido", "HopeContexto", "HopeLembretes", "HopeOlhos", "HopeLocal", "HopeTts",
+    for _n in ("HopeWakeService", "HopeOuvido", "HopeContatos", "HopeBloqueio", "HopeContexto", "HopeLembretes", "HopeOlhos", "HopeLocal", "HopeTts",
                "HopeVoz", "HopeOverlay", "Avisos"):
         try:
             _classe(_n)
@@ -134,7 +134,16 @@ def abrir_app(nome):
                     "alguns_apps": sorted(apps)[:60]}
         i = _ctx().getPackageManager().getLaunchIntentForPackage(pacote)
         _start(i)
-        return _ok(f"abri {nome}")
+        r = _ok(f"abri {nome}")
+        # já devolve o que apareceu na tela (economiza um passo do agente)
+        if olhos_ligados():
+            import time
+            time.sleep(1.6)
+            t = tela_ler()
+            if isinstance(t, dict) and t.get("ok"):
+                r["tela_depois"] = t.get("tela", "")
+                r["app_depois"] = t.get("app", "")
+        return r
     except Exception as e:
         return _erro(e)
 
@@ -194,7 +203,54 @@ def ligar(numero):
         return _erro(e)
 
 
+def contatos_liberados():
+    if not ANDROID:
+        return True
+    try:
+        return bool(_classe("HopeContatos").liberado(_ctx()))
+    except Exception:
+        return False
+
+
+def pedir_contatos():
+    if not ANDROID:
+        return _sim("pedir acesso aos contatos")
+    try:
+        from android.permissions import request_permissions  # type: ignore
+        request_permissions(["android.permission.READ_CONTACTS"])
+        return _ok("pedido aberto")
+    except Exception as e:
+        return _erro(e)
+
+
+def buscar_contato(nome):
+    """[{nome, numeros}] dos contatos cujo nome tem as palavras buscadas."""
+    if not ANDROID:
+        return [{"nome": "Maria Souza (exemplo do PC)", "numeros": ["+55 11 99999-0000"]}]
+    import json
+    try:
+        r = json.loads(str(_classe("HopeContatos").buscar(_ctx(), nome)))
+        if isinstance(r, dict) and r.get("erro"):
+            return {"ok": False, "erro": "Sem acesso aos contatos: libere em Ajustes > Permissões > Contatos."}
+        return r
+    except Exception as e:
+        return _erro(e)
+
+
 def mensagem(numero, texto, app="whatsapp"):
+    """numero pode ser o número ou o NOME do contato (procura na agenda)."""
+    if not re.search(r"\d{6,}", str(numero)):
+        achados = buscar_contato(numero)
+        if isinstance(achados, dict):
+            return achados
+        if not achados:
+            return {"ok": False, "erro": f"não achei '{numero}' nos contatos"}
+        if len(achados) > 1:
+            return {"ok": False, "varios": achados,
+                    "erro": "achei mais de um contato com esse nome: pergunte qual (diga os nomes completos)"}
+        if len(achados[0]["numeros"]) > 1:
+            return {"ok": False, "varios": achados, "erro": "esse contato tem mais de um número: pergunte qual"}
+        numero = achados[0]["numeros"][0]
     n = _so_digitos(numero)
     if app.lower().startswith("w"):
         n2 = n.lstrip("+")
@@ -432,6 +488,37 @@ def ei_hope_calibracao():
         return []
 
 
+# ---------------------------------------------------------------- senha falada (celular bloqueado)
+def senha_voz_definir(texto):
+    if not ANDROID:
+        return True
+    try:
+        return bool(_classe("HopeBloqueio").definirSenha(_ctx(), texto or ""))
+    except Exception:
+        return False
+
+
+def senha_voz_existe():
+    if not ANDROID:
+        return False
+    try:
+        return bool(_classe("HopeBloqueio").temSenha(_ctx()))
+    except Exception:
+        return False
+
+
+def bloqueio_ligado(valor=None):
+    if not ANDROID:
+        return True
+    try:
+        B = _classe("HopeBloqueio")
+        if valor is not None:
+            B.ligado(_ctx(), bool(valor))
+        return bool(B.ligado(_ctx()))
+    except Exception:
+        return True
+
+
 # ---------------------------------------------------------------- cadastro da voz (novo "Ei Hope")
 def _ouvido():
     return _classe("HopeOuvido")
@@ -655,7 +742,8 @@ def pedir_permissoes():
         return
     try:
         from android.permissions import request_permissions, Permission  # type: ignore
-        request_permissions([Permission.RECORD_AUDIO, Permission.POST_NOTIFICATIONS])
+        request_permissions([Permission.RECORD_AUDIO, Permission.POST_NOTIFICATIONS,
+                             "android.permission.READ_CONTACTS"])
     except Exception:
         pass
 

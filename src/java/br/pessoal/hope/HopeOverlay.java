@@ -67,6 +67,9 @@ public class HopeOverlay {
                 .putFloat("tom", tom).putString("nome", nome == null ? "" : nome).apply();
     }
 
+    /** Pedido para já mandar ao abrir (ex.: tarefa começada com o celular bloqueado). */
+    static volatile String textoInicial;
+
     public static boolean aberto() {
         return atual != null;
     }
@@ -125,6 +128,9 @@ public class HopeOverlay {
             HopeTts.preparar(ctx);
         }
         new Thread(() -> Cerebro.preaquecer(ctx)).start();
+        final String inicial = textoInicial;
+        textoInicial = null;
+        if (inicial != null && !inicial.trim().isEmpty()) main.postDelayed(() -> processar(inicial), 700);
         raiz = new Raiz(ctx);
         lp = new WindowManager.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, 0, PixelFormat.TRANSLUCENT);
@@ -578,6 +584,30 @@ public class HopeOverlay {
         }
         definirEstado("pensando");
         if (resposta != null) resposta.setText("");
+        // enquanto a Hope trabalha (tarefas em apps levam vários passos), mostra o passo atual
+        final boolean[] pronto = {false};
+        new Thread(() -> {
+            String ultimo = "";
+            while (!pronto[0] && ativo) {
+                try {
+                    Thread.sleep(900);
+                    JSONObject i = Cerebro.info(ctx);
+                    if (i == null) continue;
+                    String passo = Cerebro.pedir(i, new JSONObject().put("tipo", "progresso"), 1500)
+                            .optString("passo", "");
+                    if (!passo.isEmpty() && !passo.equals(ultimo) && !pronto[0]) {
+                        ultimo = passo;
+                        final String p = passo;
+                        main.post(() -> {
+                            if (!"pensando".equals(estado)) return;
+                            if (status != null) status.setText(p);
+                            if (legenda != null) legenda.setText(p);
+                        });
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }).start();
         new Thread(() -> {
             String txt;
             boolean erro = false;
@@ -585,6 +615,7 @@ public class HopeOverlay {
             long inicio = System.currentTimeMillis();
             try {
                 JSONObject r = Cerebro.conversar(ctx, t);
+                pronto[0] = true;
                 android.util.Log.i("HopeOverlay", "IA respondeu em " + (System.currentTimeMillis() - inicio) + " ms");
                 txt = r.optString("resposta", "");
                 String e = r.optString("erro", "");
@@ -606,6 +637,7 @@ public class HopeOverlay {
                 txt = "Não consegui falar com o meu cérebro agora. Abra a Hope uma vez e tente de novo.";
                 erro = true;
             }
+            pronto[0] = true;
             final String fTxt = txt, fChips = chips.toString().trim();
             final boolean fErro = erro;
             main.post(() -> {
@@ -771,8 +803,14 @@ public class HopeOverlay {
         }
 
         static JSONObject conversar(Context c, String texto) throws Exception {
+            return conversar(c, texto, false);
+        }
+
+        /** bloqueado = celular bloqueado: a IA só usa o que é dela e pede desbloqueio para o resto. */
+        static JSONObject conversar(Context c, String texto, boolean bloqueado) throws Exception {
             JSONObject i = garantir(c);
-            return pedir(i, new JSONObject().put("tipo", "conversar").put("texto", texto).put("voz", true), 160000);
+            return pedir(i, new JSONObject().put("tipo", "conversar").put("texto", texto).put("voz", true)
+                    .put("bloqueado", bloqueado), 330000);
         }
     }
 }

@@ -29,6 +29,8 @@ class TelaAjustes(Tela):
          None, acoes.abrir_assistente_padrao),
         ("Ver a tela (Acessibilidade)", "para a Hope ler e mexer nos apps que você permitir",
          acoes.olhos_ligados, acoes.abrir_acessibilidade),
+        ("Contatos", "para mandar mensagem pelo nome (\"manda pra Maria\") sem pedir o número",
+         acoes.contatos_liberados, acoes.pedir_contatos),
     ]
 
     def __init__(self, **kw):
@@ -170,6 +172,12 @@ class TelaAjustes(Tela):
                                    ia.chave(), lambda v: db.set_cfg("api_key", v), password=True, dica="nvapi-...")
         self.c_modelo = self._campo(k, "Modelo", ia.modelo(),
                                     lambda v: db.set_cfg("modelo", v or ia.MODELO_PADRAO))
+        atual_ag = db.cfg("modelo_agente", "") or ia.PREFERIDOS_AGENTE[0]
+        self._opcoes(k, "Modelo para tarefas em apps (raciocina em vários passos; a conversa normal continua "
+                        "no modelo acima)", atual_ag,
+                     [(m, m.split("/")[-1].split("-")[0].capitalize()) for m in ia.PREFERIDOS_AGENTE[:3]] +
+                     [("mesmo", "O mesmo")],
+                     lambda v: db.set_cfg("modelo_agente", v))
         self.l_teste = texto("", 13, "sub")
         k.add_widget(linha(btn("Escolher modelo", self.escolher_modelo, alt=40, tam=13),
                            btn("Testar velocidade", self.testar, alt=40, tam=13), altura=40))
@@ -297,6 +305,33 @@ class TelaAjustes(Tela):
         self._opcoes(k, "Conferir se é a sua voz", conf,
                      [("rigido", "Rígido"), ("normal", "Normal"), ("leve", "Leve"), ("desligado", "Qualquer voz")],
                      lambda v: (acoes.ei_hope_conferir_voz(v), religar()))
+        # celular bloqueado: senha falada
+        k.add_widget(texto(em("🔒") + "  Com o celular bloqueado", 15, negrito=True))
+        k.add_widget(texto("Chame a Hope com a tela bloqueada: ela aparece por cima e pede uma senha falada. Com a "
+                           "senha certa ela cuida da agenda, tarefas, lembretes, gastos e perguntas. Para mexer em "
+                           "outros apps ela pede que você desbloqueie (digital ou rosto) e continua sozinha. A senha "
+                           "fica guardada só como código, nunca o texto. Use 2 ou 3 palavras que você não fala no "
+                           "dia a dia, e lembre que quem estiver perto pode ouvir.", 12, "sub"))
+        bl = acoes.bloqueio_ligado()
+        k.add_widget(btn((em("✔") + "  " if bl else "") + "Atender com o celular bloqueado",
+                         lambda: (acoes.bloqueio_ligado(not bl), self.atualizar()), "pri" if bl else "card2",
+                         alt=40, tam=13))
+        tem = acoes.senha_voz_existe()
+        if tem:
+            k.add_widget(texto(em("✔") + " Senha falada cadastrada", 12, "verde"))
+
+        def salvar_senha(v):
+            if not v:
+                acoes.senha_voz_definir("")
+                self.atualizar()
+                return "Senha apagada"
+            if not acoes.senha_voz_definir(v):
+                return "Use uma senha com pelo menos 4 letras."
+            self.atualizar()
+            return "Senha salva " + em("✔")
+        self._campo(k, ("Trocar a senha falada (deixe vazio e salve para apagar)" if tem else
+                        "Senha falada (ex.: girassol azul)"), "", salvar_senha, password=True,
+                    dica="2 ou 3 palavras")
         # Picovoice: opcional, para quem tiver a chave (gasta menos bateria)
         self._campo(k, "Opcional: AccessKey do Picovoice (deixe vazio para usar o motor livre)",
                     db.cfg("picovoice_key", ""), lambda v: (db.set_cfg("picovoice_key", v), religar()),

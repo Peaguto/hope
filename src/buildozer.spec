@@ -5,7 +5,7 @@ package.domain = br.pessoal
 source.dir = .
 source.include_exts = py,png,ttf,txt,json
 source.exclude_dirs = __pycache__,bin,.buildozer,java,libs,res
-version = 0.8.5
+version = 0.9.0
 requirements = python3,kivy==2.3.1,filetype,pyjnius,android,certifi
 presplash.color = #0F1115
 orientation = portrait
@@ -17,7 +17,7 @@ services = Captura:servico_captura.py,Cerebro:servico_cerebro.py
 # INTERNET: IA da NVIDIA e Picovoice · RECORD_AUDIO: voz e "Ei Hope" · SET_ALARM: despertador/timer
 # QUERY_ALL_PACKAGES: achar apps pelo nome · SYSTEM_ALERT_WINDOW: abrir a Hope por cima de outros apps
 # FOREGROUND_SERVICE(_MICROPHONE): "Ei Hope" ouvindo com o app fechado
-android.permissions = INTERNET,ACCESS_NETWORK_STATE,RECORD_AUDIO,com.android.alarm.permission.SET_ALARM,QUERY_ALL_PACKAGES,POST_NOTIFICATIONS,FOREGROUND_SERVICE,FOREGROUND_SERVICE_MICROPHONE,SYSTEM_ALERT_WINDOW,WAKE_LOCK,REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,WRITE_EXTERNAL_STORAGE,VIBRATE,RECEIVE_BOOT_COMPLETED,USE_EXACT_ALARM
+android.permissions = INTERNET,ACCESS_NETWORK_STATE,RECORD_AUDIO,com.android.alarm.permission.SET_ALARM,QUERY_ALL_PACKAGES,POST_NOTIFICATIONS,FOREGROUND_SERVICE,FOREGROUND_SERVICE_MICROPHONE,SYSTEM_ALERT_WINDOW,WAKE_LOCK,REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,WRITE_EXTERNAL_STORAGE,VIBRATE,RECEIVE_BOOT_COMPLETED,USE_EXACT_ALARM,READ_CONTACTS
 
 # código nativo (leitor de notificações, Ei Hope, assistente padrão)
 android.add_src = java

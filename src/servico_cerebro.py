@@ -35,7 +35,7 @@ def pasta_dados():
     return PythonService.mService.getFilesDir().getAbsolutePath()
 
 
-def conversar(texto, voz=True):
+def conversar(texto, voz=True, bloqueado=False):
     import ia
     acoes = []
     pronto = threading.Event()
@@ -50,11 +50,12 @@ def conversar(texto, voz=True):
         saida["resposta"], saida["erro"] = resp, erro
         pronto.set()
 
-    ia.conversar(texto, ao_terminar, ao_acao, salvar=True, voz=voz)
-    if not pronto.wait(150):
+    ia._ultimo_pedido["precisa_desbloquear"] = False
+    ia.conversar(texto, ao_terminar, ao_acao, salvar=True, voz=voz, bloqueado=bloqueado)
+    if not pronto.wait(320):
         return {"ok": False, "resposta": "", "erro": "A IA demorou demais para responder.", "acoes": acoes}
     return {"ok": not saida.get("erro"), "resposta": saida.get("resposta") or "", "erro": saida.get("erro") or "",
-            "acoes": acoes}
+            "acoes": acoes, "precisa_desbloquear": bool(ia._ultimo_pedido.get("precisa_desbloquear"))}
 
 
 class Atendente(socketserver.StreamRequestHandler):
@@ -71,12 +72,18 @@ class Atendente(socketserver.StreamRequestHandler):
         tipo = pedido.get("tipo")
         if tipo == "ping":
             return self._enviar({"ok": True})
+        if tipo == "progresso":
+            try:
+                import ia
+                return self._enviar({"ok": True, "passo": ia.progresso.get("passo", "")})
+            except Exception:
+                return self._enviar({"ok": True, "passo": ""})
         if tipo == "conversar":
             texto = (pedido.get("texto") or "").strip()
             if not texto:
                 return self._enviar({"ok": False, "erro": "texto vazio"})
             try:
-                res = conversar(texto, bool(pedido.get("voz", True)))
+                res = conversar(texto, bool(pedido.get("voz", True)), bool(pedido.get("bloqueado", False)))
             except Exception as e:
                 res = {"ok": False, "resposta": "", "erro": f"Erro no cérebro: {e}", "acoes": []}
             ultimo_uso = time.time()

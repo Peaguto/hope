@@ -23,6 +23,9 @@ PREFERIDOS = ["z-ai/glm-5.3-flash", "moonshotai/kimi-k3.1-pro", "nvidia/nemotron
               "mistralai/mistral-large-4-1t-a52b", "minimaxai/minimax-m3.1-flash",
               "nvidia/nemotron-3-ultra-550b-a55b", "stepfun-ai/step-5-preview"]
 MODELO_PADRAO = PREFERIDOS[0]
+# para tarefas na tela (vários passos, raciocínio): modelos mais fortes com ferramentas
+PREFERIDOS_AGENTE = ["moonshotai/kimi-k3.1-pro", "mistralai/mistral-large-4-1t-a52b",
+                     "nvidia/nemotron-3-ultra-550b-a55b", "z-ai/glm-5.3-flash"]
 APOSENTADOS = {"meta/llama-3.3-70b-instruct"}
 DIAS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
 
@@ -52,6 +55,11 @@ def chave():
 def modelo():
     m = db.cfg("modelo", MODELO_PADRAO) or MODELO_PADRAO
     return MODELO_PADRAO if m in APOSENTADOS else m
+
+
+def modelo_agente():
+    m = db.cfg("modelo_agente", "") or PREFERIDOS_AGENTE[0]
+    return modelo() if m == "mesmo" else m
 
 
 def _req(caminho, corpo=None, timeout=90):
@@ -235,7 +243,10 @@ FERRAMENTAS = [
     _f("pesquisar_web", "Abre uma pesquisa no Google.", {"consulta": S}, ["consulta"]),
     _f("abrir_mapa", "Mostra um lugar no mapa ou inicia navegação.", {"lugar": S, "navegar": B}, ["lugar"]),
     _f("ligar", "Abre o discador com um número.", {"numero": S}, ["numero"]),
-    _f("mensagem", "Prepara uma mensagem de WhatsApp ou SMS (o usuário confirma o envio).",
+    _f("buscar_contato", "Procura na agenda do celular pelo nome e devolve nomes completos e números.",
+       {"nome": S}, ["nome"]),
+    _f("mensagem", "Abre a conversa do WhatsApp (ou SMS) com o texto já escrito. 'numero' pode ser o número OU o "
+       "nome do contato (a Hope procura na agenda). Depois use ver_tela/tocar_tela no botão de enviar.",
        {"numero": S, "texto": S, "app": {"type": "string", "enum": ["whatsapp", "sms"]}}, ["numero", "texto"]),
     _f("compartilhar", "Abre o menu de compartilhar com um texto.", {"texto": S}, ["texto"]),
     _f("lanterna", "Liga ou desliga a lanterna.", {"ligar": B}, ["ligar"]),
@@ -354,6 +365,7 @@ EXECUTORES = {
     "abrir_mapa": lambda lugar, navegar=False: acoes.abrir_mapa(lugar, navegar),
     "ligar": lambda numero: acoes.ligar(numero),
     "mensagem": lambda numero, texto, app="whatsapp": acoes.mensagem(numero, texto, app),
+    "buscar_contato": lambda nome: acoes.buscar_contato(nome),
     "compartilhar": lambda texto: acoes.compartilhar(texto),
     "lanterna": lambda ligar=True: acoes.lanterna(ligar),
     "volume": lambda nivel: acoes.volume(nivel),
@@ -425,11 +437,17 @@ Como agir:
 - APRENDA: quando o usuário contar algo duradouro sobre ele (gosto, rotina, pessoa, objetivo, saúde,
   trabalho, como quer ser tratado), chame lembrar sem perguntar. Não guarde o que é passageiro.
 - Use o que você já sabe dele para personalizar conselhos. Nunca invente dados: consulte as ferramentas.
-- Para mensagens e ligações, só prepare; o usuário confirma no app. Peça o número se não souber.
+- Mensagens: NUNCA peça o número. Use o nome ("Maria") em mensagem ou buscar_contato; se houver mais de um
+  contato com o nome, pergunte qual. Se o app já estiver aberto na conversa certa, use a tela direto.
 - Dê conselhos práticos de finanças, produtividade e saúde quando fizer sentido, sem sermão.
-- Mexer em outros apps (ex.: "manda oi pro João no WhatsApp", "pausa a música"): abrir_app, depois ver_tela,
-  e vá passo a passo (tocar_tela/escrever_tela), conferindo a tela que volta. Se o app estiver bloqueado ou a
-  permissão desligada, explique como liberar em Ajustes. Nunca mexa em bancos ou senhas.
+- TAREFAS EM APPS (você é um agente que usa o celular como uma pessoa): para qualquer pedido de fazer algo
+  num app, aja sozinho até terminar, sem pedir informações que dá para achar na tela ou na agenda:
+  1) abra o app (abrir_app já devolve a tela) ou use mensagem para conversas; 2) leia a tela; 3) escolha o
+  próximo toque (procure campos de busca, abas, menus; role a lista se não achar); 4) confira a tela que volta
+  e corrija o caminho se algo deu errado; 5) repita até concluir. Prefira tocar pelo número [n] de ver_tela.
+  Ao terminar, responda em uma frase o que fez. Só pergunte ao usuário se faltar algo que ele precisa decidir.
+  Se o app estiver bloqueado ou a permissão desligada, explique como liberar em Ajustes. Nunca mexa em bancos
+  ou senhas.
 - Pergunta sobre a tela ("o que tem na minha tela?"): chame ver_tela AGORA, mesmo que antes tenha dado erro
   (o usuário pode ter acabado de ligar a permissão). Nunca diga que deu erro sem ter chamado a ferramenta.
 - Botão sem volta (enviar, pagar, excluir, ligar, comprar): pergunte antes, dizendo exatamente o que vai
@@ -447,14 +465,14 @@ def _limpa(obj, limite=6000):
 
 
 # ---------------------------------------------------------------- conversa
-def conversar(texto, ao_terminar, ao_acao=None, salvar=True, voz=False):
+def conversar(texto, ao_terminar, ao_acao=None, salvar=True, voz=False, bloqueado=False):
     """Roda em thread. ao_terminar(resposta|None, erro|None); ao_acao(rotulo, resultado) a cada ferramenta."""
     def rodar():
         try:
             if db.cfg("ia_modo", "nuvem") == "local" and acoes.ia_local_instalada():
                 resposta = _conversar_local(texto, ao_acao, salvar, voz)
             else:
-                resposta = _conversar(texto, ao_acao, salvar, voz)
+                resposta = _conversar(texto, ao_acao, salvar, voz, bloqueado)
             ao_terminar(resposta, None)
         except ErroRede as e:
             # sem internet / NVIDIA fora: a IA do próprio celular responde
@@ -482,14 +500,40 @@ MODO CONVERSA POR VOZ (agora): o usuário está falando com você e vai OUVIR a 
 - O texto que chega pode ter erros de transcrição: interprete pelo sentido."""
 
 
-def _conversar(texto, ao_acao, salvar, voz=False):
+# ---------------------------------------------------------------- agente: progresso e celular bloqueado
+progresso = {"passo": ""}
+FERRAMENTAS_TELA = {"abrir_app", "ver_tela", "tocar_tela", "escrever_tela", "rolar_tela", "botao_sistema",
+                    "mensagem", "buscar_contato", "abrir_link", "pesquisar_web", "abrir_mapa", "ligar",
+                    "compartilhar", "abrir_config"}
+PEDE_APP = re.compile(r"\b(manda|mande|envia|envie|abre|abra|abrir|toca|toque|clica|clique|pesquisa|procura|"
+                      r"posta|curte|responde|liga pr|whats|instagram|spotify|youtube|chrome|app)\w*", re.I)
+MODO_BLOQUEADO = """
+
+CELULAR BLOQUEADO AGORA: o usuário falou a senha de voz, mas o celular continua bloqueado. Você só pode usar o
+que é seu (agenda, tarefas, lembretes, finanças, hábitos, notas, memória, perguntas). Se o pedido precisar de
+abrir app, mexer na tela, mandar mensagem, ligar ou pesquisar, NÃO tente: responda começando exatamente com
+[DESBLOQUEAR] e uma frase curta dizendo o que vai fazer depois que ele desbloquear."""
+
+
+def _descreve_passo(nome, args):
+    a = args or {}
+    return {"abrir_app": f"abrindo {a.get('nome', 'o app')}", "ver_tela": "olhando a tela",
+            "tocar_tela": f"tocando em {a.get('texto') or ('item ' + str(a.get('numero', '')))}",
+            "escrever_tela": "escrevendo", "rolar_tela": "rolando a tela",
+            "botao_sistema": f"botão {a.get('qual', '')}",
+            "mensagem": f"abrindo a conversa com {a.get('numero', '')}",
+            "buscar_contato": f"procurando {a.get('nome', '')} nos contatos"}.get(nome, ROTULOS.get(nome, nome))
+
+
+def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False):
     _ultimo_pedido["texto"] = texto
     _ultimo_pedido["turno"] += 1
-    msgs = [{"role": "system", "content": _sistema() + (MODO_VOZ if voz else "")}]
+    msgs = [{"role": "system", "content": _sistema() + (MODO_VOZ if voz else "") +
+             (MODO_BLOQUEADO if bloqueado else "")}]
     for m in db.historico(int(db.cfg("memoria_curta", "20") or 20)):
         msgs.append({"role": m["papel"], "content": m["conteudo"]})
     conteudo = texto
-    if PEDE_TELA.search(texto):
+    if PEDE_TELA.search(texto) and not bloqueado:
         # pergunta sobre a tela: o próprio app lê agora e entrega junto (não depende de a IA lembrar de chamar)
         r = executar("ver_tela", {})
         print(f"[ia] ver_tela automático: {'ok' if isinstance(r, dict) and r.get('ok') else 'ERRO'}")
@@ -500,14 +544,31 @@ def _conversar(texto, ao_acao, salvar, voz=False):
         db.salvar_msg("user", texto)
 
     usar_ferramentas = db.cfg("ferramentas", "1") != "0"
-    for _ in range(6):
-        corpo = {"model": modelo(), "messages": msgs, "temperature": float(db.cfg("temperatura", "0.5") or 0.5),
+    ferramentas = [f for f in FERRAMENTAS if not (bloqueado and f["function"]["name"] in FERRAMENTAS_TELA)]
+    # pedido de fazer algo em app: já começa com o modelo forte (raciocina melhor em vários passos)
+    agente = bool(PEDE_APP.search(texto)) and not bloqueado
+    agente_falhou = False
+    progresso["passo"] = "pensando"
+    for passo in range(25):
+        if passo >= 6 and not agente:
+            break
+        usar = modelo_agente() if (agente and not agente_falhou) else modelo()
+        corpo = {"model": usar, "messages": msgs, "temperature": float(db.cfg("temperatura", "0.5") or 0.5),
                  "max_tokens": 1024}
         if usar_ferramentas:
-            corpo["tools"] = FERRAMENTAS
+            corpo["tools"] = ferramentas
             corpo["tool_choice"] = "auto"
         try:
-            r = _chat(corpo)
+            if usar != modelo():
+                try:
+                    r = _req("/chat/completions", corpo, timeout=60)
+                except (ErroModelo, ErroRede) as e:
+                    print(f"[ia] modelo de tarefas {usar} falhou ({e}); usando o normal")
+                    agente_falhou = True
+                    corpo["model"] = modelo()
+                    r = _chat(corpo)
+            else:
+                r = _chat(corpo)
         except ErroIA as e:
             # alguns modelos não aceitam ferramentas: tenta de novo sem elas
             if usar_ferramentas and ("tool" in str(e).lower() or "400" in str(e)):
@@ -522,6 +583,10 @@ def _conversar(texto, ao_acao, salvar, voz=False):
             if "</think>" in resposta:
                 resposta = resposta.split("</think>", 1)[1].strip()
             resposta = resposta or "Feito."
+            progresso["passo"] = ""
+            if bloqueado and resposta.startswith("[DESBLOQUEAR]"):
+                resposta = resposta.replace("[DESBLOQUEAR]", "", 1).strip() or "Desbloqueie que eu continuo."
+                _ultimo_pedido["precisa_desbloquear"] = True
             if salvar:
                 db.salvar_msg("assistant", resposta)
             return resposta
@@ -532,7 +597,13 @@ def _conversar(texto, ao_acao, salvar, voz=False):
                 args = json.loads(c["function"].get("arguments") or "{}")
             except json.JSONDecodeError:
                 args = {}
-            res = executar(nome, args)
+            progresso["passo"] = _descreve_passo(nome, args)
+            if nome in FERRAMENTAS_TELA:
+                agente = True  # mexeu em app: segue com o modelo forte e mais passos
+            if bloqueado and nome in FERRAMENTAS_TELA:
+                res = {"ok": False, "erro": "celular bloqueado: responda com [DESBLOQUEAR]"}
+            else:
+                res = executar(nome, args)
             # diagnóstico no logcat: só o nome da ferramenta e se deu certo (nunca o conteúdo/dados)
             if isinstance(res, dict) and res.get("ok") is False:
                 print(f"[ia] ferramenta {nome}: ERRO {str(res.get('erro', ''))[:200]}")
@@ -541,7 +612,8 @@ def _conversar(texto, ao_acao, salvar, voz=False):
             if ao_acao and nome in ROTULOS:
                 ao_acao(ROTULOS[nome], res if isinstance(res, dict) else {"ok": True})
             msgs.append({"role": "tool", "tool_call_id": c.get("id", nome), "name": nome, "content": _limpa(res)})
-    resposta = "Fiz várias coisas aqui, mas me perdi no meio. Pode conferir e me pedir de novo?"
+    progresso["passo"] = ""
+    resposta = "Fiz vários passos aqui, mas não consegui terminar. Pode conferir a tela e me pedir de novo?"
     if salvar:
         db.salvar_msg("assistant", resposta)
     return resposta

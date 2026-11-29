@@ -42,6 +42,16 @@
                        android:resource="@xml/hope_olhos" />
         </service>
 
+        <!-- "Ei Hope" com o celular bloqueado: pede a senha falada por cima da tela de bloqueio -->
+        <activity android:name="br.pessoal.hope.HopeBloqueio"
+                  android:exported="false"
+                  android:excludeFromRecents="true"
+                  android:taskAffinity=""
+                  android:launchMode="singleTask"
+                  android:showWhenLocked="true"
+                  android:turnScreenOn="true"
+                  android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+
         <!-- assistente padrão do Android (segurar home/ligar) -->
         <!-- taskAffinity vazio: roda numa tarefa própria, sem trazer a tela da Hope para a frente -->
         <activity android:name="br.pessoal.hope.AssistActivity"

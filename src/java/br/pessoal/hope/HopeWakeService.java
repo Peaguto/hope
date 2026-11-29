@@ -559,6 +559,20 @@ public class HopeWakeService extends Service {
 
     /** Ouviu "Ei Hope": libera o microfone e abre a Hope por cima, já ouvindo. */
     private void ouviu() {
+        // celular bloqueado: o pop-up não aparece por cima do bloqueio; abre a tela da senha falada
+        if (HopeBloqueio.telaBloqueada(this) && HopeBloqueio.ligado(this)) {
+            pausar();
+            main.removeCallbacks(retomarSozinho);
+            main.postDelayed(retomarSozinho, 120_000);
+            try {
+                Intent b = new Intent(this, HopeBloqueio.class);
+                b.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                startActivity(b);
+                return;
+            } catch (Throwable e) {
+                retomar();
+            }
+        }
         if (podeSobrepor(this)) {
             mostrarPopup();
             return;
