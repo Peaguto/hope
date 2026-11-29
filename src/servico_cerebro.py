@@ -111,6 +111,13 @@ def main():
         print(f"[cerebro] aviso ao carregar a IA: {e}")
     import lembretes
     lembretes.iniciar(pasta)
+    # escolhe o modelo forte (tarefas em apps) que está respondendo mais rápido hoje
+    try:
+        import ia
+        if db.cfg("modelo_agente", "auto") in ("auto", "") and ia.chave():
+            ia.escolher_agente()
+    except Exception as e:
+        print(f"[cerebro] aviso ao escolher o modelo de tarefas: {e}")
     srv = Servidor(("127.0.0.1", 0), Atendente)
     porta = srv.server_address[1]
     arq = os.path.join(pasta, "cerebro.json")

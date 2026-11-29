@@ -172,12 +172,17 @@ class TelaAjustes(Tela):
                                    ia.chave(), lambda v: db.set_cfg("api_key", v), password=True, dica="nvapi-...")
         self.c_modelo = self._campo(k, "Modelo", ia.modelo(),
                                     lambda v: db.set_cfg("modelo", v or ia.MODELO_PADRAO))
-        atual_ag = db.cfg("modelo_agente", "") or ia.PREFERIDOS_AGENTE[0]
+        atual_ag = db.cfg("modelo_agente", "auto") or "auto"
+        auto_ag = db.cfg("modelo_agente_auto", "")
         self._opcoes(k, "Modelo para tarefas em apps (raciocina em vários passos; a conversa normal continua "
                         "no modelo acima)", atual_ag,
-                     [(m, m.split("/")[-1].split("-")[0].capitalize()) for m in ia.PREFERIDOS_AGENTE[:3]] +
+                     [("auto", "Automático")] +
+                     [(m, m.split("/")[-1].split("-")[0].capitalize()) for m in ia.PREFERIDOS_AGENTE[:2]] +
                      [("mesmo", "O mesmo")],
                      lambda v: db.set_cfg("modelo_agente", v))
+        if atual_ag == "auto":
+            k.add_widget(texto("Automático: a Hope testa os modelos fortes e usa o mais rápido" +
+                               (f" (agora: {auto_ag.split('/')[-1]})" if auto_ag else ""), 12, "sub"))
         self.l_teste = texto("", 13, "sub")
         k.add_widget(linha(btn("Escolher modelo", self.escolher_modelo, alt=40, tam=13),
                            btn("Testar velocidade", self.testar, alt=40, tam=13), altura=40))

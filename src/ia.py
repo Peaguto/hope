@@ -25,7 +25,8 @@ PREFERIDOS = ["z-ai/glm-5.3-flash", "moonshotai/kimi-k3.1-pro", "nvidia/nemotron
 MODELO_PADRAO = PREFERIDOS[0]
 # para tarefas na tela (vários passos, raciocínio): modelos mais fortes com ferramentas
 PREFERIDOS_AGENTE = ["moonshotai/kimi-k3.1-pro", "mistralai/mistral-large-4-1t-a52b",
-                     "nvidia/nemotron-3-ultra-550b-a55b", "z-ai/glm-5.3-flash"]
+                     "nvidia/nemotron-3-ultra-550b-a55b", "z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash",
+                     "stepfun-ai/step-5-preview"]
 APOSENTADOS = {"meta/llama-3.3-70b-instruct"}
 DIAS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
 
@@ -57,9 +58,50 @@ def modelo():
     return MODELO_PADRAO if m in APOSENTADOS else m
 
 
+_modelos_ruins = {}  # modelo -> quando falhou (não insiste por 30 min)
+
+
 def modelo_agente():
-    m = db.cfg("modelo_agente", "") or PREFERIDOS_AGENTE[0]
-    return modelo() if m == "mesmo" else m
+    m = db.cfg("modelo_agente", "auto") or "auto"
+    if m == "mesmo":
+        return modelo()
+    if m == "auto":
+        m = db.cfg("modelo_agente_auto", "") or modelo()
+    if time.time() - _modelos_ruins.get(m, 0) < 1800:
+        return modelo()
+    return m
+
+
+def escolher_agente(ao_fim=None):
+    """Testa os modelos fortes com uma chamada de ferramenta e guarda o mais rápido que funcionou."""
+    def rodar():
+        try:
+            existentes = set(listar_modelos())
+        except ErroIA as e:
+            if ao_fim:
+                ao_fim(None, str(e))
+            return
+        tool = [_f("ver_tela", "Lê a tela do celular.")]
+        melhor = None
+        for m in [x for x in PREFERIDOS_AGENTE if x in existentes]:
+            corpo = {"model": m, "max_tokens": 64, "temperature": 0, "tools": tool, "tool_choice": "auto",
+                     "messages": [{"role": "user", "content": "Veja o que tem na minha tela."}]}
+            t0 = time.time()
+            try:
+                r = _req("/chat/completions", corpo, timeout=20)
+                seg = time.time() - t0
+                usou = bool(r["choices"][0]["message"].get("tool_calls"))
+                print(f"[ia] teste do modelo de tarefas {m}: {seg:.1f}s, ferramenta={'sim' if usou else 'não'}")
+                if usou and (melhor is None or seg < melhor[0]):
+                    melhor = (seg, m)
+            except Exception as e:
+                print(f"[ia] teste do modelo de tarefas {m}: falhou ({str(e)[:80]})")
+        if melhor:
+            db.set_cfg("modelo_agente_auto", melhor[1])
+            _modelos_ruins.pop(melhor[1], None)
+        if ao_fim:
+            ao_fim(melhor[1] if melhor else None, None if melhor else "nenhum modelo forte respondeu agora")
+    threading.Thread(target=rodar, daemon=True).start()
 
 
 def _req(caminho, corpo=None, timeout=90):
@@ -561,9 +603,10 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False):
         try:
             if usar != modelo():
                 try:
-                    r = _req("/chat/completions", corpo, timeout=60)
+                    r = _req("/chat/completions", corpo, timeout=30)
                 except (ErroModelo, ErroRede) as e:
-                    print(f"[ia] modelo de tarefas {usar} falhou ({e}); usando o normal")
+                    print(f"[ia] modelo de tarefas {usar} falhou ({str(e)[:80]}); usando o normal")
+                    _modelos_ruins[usar] = time.time()
                     agente_falhou = True
                     corpo["model"] = modelo()
                     r = _chat(corpo)
