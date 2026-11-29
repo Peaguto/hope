@@ -54,6 +54,17 @@ CREATE TABLE IF NOT EXISTS diario (data TEXT PRIMARY KEY, humor INTEGER DEFAULT 
 CREATE TABLE IF NOT EXISTS saude (data TEXT PRIMARY KEY, sono_h REAL, agua_ml INTEGER DEFAULT 0,
   peso REAL, treino_min INTEGER DEFAULT 0, treino_tipo TEXT DEFAULT '', passos INTEGER);
 
+CREATE TABLE IF NOT EXISTS rotinas (
+  id INTEGER PRIMARY KEY, app TEXT, pedido TEXT, passos TEXT, usos INTEGER DEFAULT 1, atualizado_em TEXT);
+
+CREATE TABLE IF NOT EXISTS passos (
+  id INTEGER PRIMARY KEY, quando TEXT, pedido TEXT, ferramenta TEXT, ok INTEGER, resumo TEXT);
+
+CREATE TABLE IF NOT EXISTS lugares (nome TEXT PRIMARY KEY, lat REAL, lon REAL, criado_em TEXT);
+
+CREATE TABLE IF NOT EXISTS lembretes_lugar (
+  id INTEGER PRIMARY KEY, lugar TEXT, texto TEXT, ao TEXT DEFAULT 'chegar', ativo INTEGER DEFAULT 1, criado_em TEXT);
+
 CREATE TABLE IF NOT EXISTS memoria (
   id INTEGER PRIMARY KEY, fato TEXT NOT NULL, tipo TEXT DEFAULT 'geral',
   criado_em TEXT, atualizado_em TEXT);
@@ -523,6 +534,79 @@ def memorias(texto=""):
     return _q("SELECT * FROM memoria ORDER BY tipo, atualizado_em DESC")
 
 
+# ---------------------------------------------------------------- rotinas do agente (caminhos que deram certo)
+def salvar_rotina(app, pedido, passos):
+    app = (app or "").strip().lower()
+    ja = _q("SELECT id, usos FROM rotinas WHERE app=? AND passos=?", (app, passos))
+    if ja:
+        _x("UPDATE rotinas SET usos=?, pedido=?, atualizado_em=? WHERE id=?", (ja[0]["usos"] + 1, pedido, agora(),
+                                                                           ja[0]["id"]))
+        return ja[0]["id"]
+    rid = _x("INSERT INTO rotinas (app,pedido,passos,atualizado_em) VALUES (?,?,?,?)", (app, pedido, passos, agora()))
+    # guarda no máximo 8 por app (as mais usadas/recentes)
+    sobra = _q("SELECT id FROM rotinas WHERE app=? ORDER BY usos DESC, atualizado_em DESC LIMIT -1 OFFSET 8", (app,))
+    for r in sobra:
+        _x("DELETE FROM rotinas WHERE id=?", (r["id"],))
+    return rid
+
+
+def rotinas_do_app(app):
+    return _q("SELECT * FROM rotinas WHERE app=? ORDER BY usos DESC, atualizado_em DESC LIMIT 3",
+              ((app or "").strip().lower(),))
+
+
+def todas_rotinas():
+    return _q("SELECT * FROM rotinas ORDER BY atualizado_em DESC LIMIT 40")
+
+
+def apagar_rotina(id_):
+    _x("DELETE FROM rotinas WHERE id=?", (id_,))
+
+
+# ---------------------------------------------------------------- histórico de ações (o que a Hope fez)
+def registrar_passo(pedido, ferramenta, ok, resumo):
+    _x("INSERT INTO passos (quando,pedido,ferramenta,ok,resumo) VALUES (?,?,?,?,?)",
+       (agora(), (pedido or "")[:200], ferramenta, 1 if ok else 0, (resumo or "")[:200]))
+    _x("DELETE FROM passos WHERE id NOT IN (SELECT id FROM passos ORDER BY id DESC LIMIT 300)")
+
+
+def passos_recentes(n=60):
+    return _q("SELECT * FROM passos ORDER BY id DESC LIMIT ?", (n,))
+
+
+# ---------------------------------------------------------------- lugares
+def salvar_lugar(nome, lat, lon):
+    _x("INSERT INTO lugares VALUES (?,?,?,?) ON CONFLICT(nome) DO UPDATE SET lat=excluded.lat, lon=excluded.lon",
+       (nome.strip().lower(), float(lat), float(lon), agora()))
+
+
+def lugares():
+    return _q("SELECT * FROM lugares ORDER BY nome")
+
+
+def lugar(nome):
+    r = _q("SELECT * FROM lugares WHERE nome=?", ((nome or "").strip().lower(),))
+    return r[0] if r else None
+
+
+def apagar_lugar(nome):
+    _x("DELETE FROM lugares WHERE nome=?", ((nome or "").strip().lower(),))
+    _x("UPDATE lembretes_lugar SET ativo=0 WHERE lugar=?", ((nome or "").strip().lower(),))
+
+
+def criar_lembrete_lugar(lugar_, texto, ao="chegar"):
+    return _x("INSERT INTO lembretes_lugar (lugar,texto,ao,criado_em) VALUES (?,?,?,?)",
+              ((lugar_ or "").strip().lower(), texto, ao, agora()))
+
+
+def lembretes_lugar(ativos=True):
+    return _q("SELECT * FROM lembretes_lugar" + (" WHERE ativo=1" if ativos else "") + " ORDER BY id DESC")
+
+
+def concluir_lembrete_lugar(id_):
+    _x("UPDATE lembretes_lugar SET ativo=0 WHERE id=?", (id_,))
+
+
 # ---------------------------------------------------------------- chat
 def salvar_msg(papel, conteudo):
     return _x("INSERT INTO chat (papel,conteudo,criado_em) VALUES (?,?,?)", (papel, conteudo, agora()))
@@ -559,7 +643,8 @@ def panorama():
 
 
 def exportar(caminho):
-    tabelas = ["config", "tarefas", "eventos", "transacoes", "orcamentos", "habitos", "habito_check",
+    tabelas = ["config", "tarefas", "eventos", "transacoes", "orcamentos", "habitos", "habito_check", "rotinas",
+               "lugares", "lembretes_lugar",
                "metas", "notas", "diario", "saude", "memoria", "capturas", "chat"]
     dados = {t: _q(f"SELECT * FROM {t}") for t in tabelas}
     dados["config"] = [c for c in dados["config"] if c["chave"] != "api_key"]  # a chave não vai no backup

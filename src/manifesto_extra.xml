@@ -22,6 +22,17 @@
         <!-- lembretes de tarefas/compromissos e falas da Hope por conta própria (só a própria Hope dispara) -->
         <receiver android:name="br.pessoal.hope.HopeLembretes" android:exported="false" />
 
+        <!-- lembretes por lugar (alerta de proximidade do Android) -->
+        <receiver android:name="br.pessoal.hope.HopeLugares" android:exported="false" />
+
+        <!-- widget da tela inicial: bolinha para falar + o seu dia -->
+        <receiver android:name="br.pessoal.hope.HopeWidget" android:exported="true" android:label="Hope">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/hope_widget_info" />
+        </receiver>
+
         <!-- refaz os alarmes dos lembretes quando o celular liga -->
         <receiver android:name="br.pessoal.hope.HopeBoot" android:exported="true">
             <intent-filter>
@@ -67,5 +78,10 @@
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- segurar o botão do fone (com fio ou Bluetooth) chama a Hope -->
+            <intent-filter>
+                <action android:name="android.speech.action.VOICE_SEARCH_HANDS_FREE" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>

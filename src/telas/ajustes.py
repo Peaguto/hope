@@ -13,7 +13,8 @@ import voz
 from telas.base import Item, Tela
 from ui import C, Campo, Card, Janela, aviso, btn, confirmar, dinheiro, em, formulario, linha, lista_rolavel, texto
 
-TIPOS_MEM = ["pessoal", "rotina", "pessoas", "trabalho", "saude", "financas", "preferencia", "objetivo", "geral"]
+TIPOS_MEM = ["pessoal", "rotina", "pessoas", "trabalho", "saude", "financas", "preferencia", "objetivo", "geral",
+             "regra", "padrao"]
 
 
 class TelaAjustes(Tela):
@@ -29,6 +30,10 @@ class TelaAjustes(Tela):
          None, acoes.abrir_assistente_padrao),
         ("Ver a tela (Acessibilidade)", "para a Hope ler e mexer nos apps que você permitir",
          acoes.olhos_ligados, acoes.abrir_acessibilidade),
+        ("Localização", "para lembretes por lugar (\"quando eu chegar no mercado...\")",
+         acoes.localizacao_liberada, acoes.pedir_localizacao),
+        ("Localização o tempo todo", "para o lembrete por lugar funcionar com o app fechado (Permissões > "
+         "Localização > Permitir o tempo todo)", acoes.localizacao_sempre, acoes.pedir_localizacao_sempre),
         ("Contatos", "para mandar mensagem pelo nome (\"manda pra Maria\") sem pedir o número",
          acoes.contatos_liberados, acoes.pedir_contatos),
     ]
@@ -202,7 +207,11 @@ class TelaAjustes(Tela):
         mem = db.memorias()
         k = Card(padding=dp(16))
         k.add_widget(texto(em("📚") + f"  O que a Hope sabe de você ({len(mem)})", 17, negrito=True))
-        k.add_widget(texto("Ela aprende sozinha conversando. Aqui você corrige, acrescenta ou apaga.", 12, "sub"))
+        k.add_widget(texto("Ela aprende sozinha: depois de cada conversa revisa o que foi dito e guarda fatos, "
+                           "preferências e correções (as correções viram \"regras\" que ela sempre segue). Também "
+                           "percebe padrões nos seus dados (\"padrao\"). Aqui você corrige, acrescenta ou apaga.",
+                           12, "sub"))
+        self._alterna(k, "Aprender sozinha depois de cada conversa", "aprender_auto")
         for m in mem:
             k.add_widget(Item(m["fato"], m["tipo"], cor=C["card2"], altura=56, ao_tocar=lambda m=m: self.editar_mem(m)))
         k.add_widget(btn("+ ensinar algo", lambda: self.editar_mem(None)))
@@ -388,6 +397,12 @@ class TelaAjustes(Tela):
             self._opcoes(k, "Hora do resumo", db.cfg("resumo_hora", "08:00"),
                          [("06:30", "6h30"), ("07:00", "7h"), ("08:00", "8h"), ("09:00", "9h")],
                          lambda v: (db.set_cfg("resumo_hora", v), self._sincronizar_lembretes()))
+        self._alterna(k, "Resumo do fim do dia (pendências, gastos e amanhã)", "resumo_noite",
+                      ao_mudar=lambda _: self._sincronizar_lembretes())
+        if db.cfg("resumo_noite", "1") == "1":
+            self._opcoes(k, "Hora do resumo da noite", db.cfg("resumo_noite_hora", "21:00"),
+                         [("20:00", "20h"), ("21:00", "21h"), ("22:00", "22h")],
+                         lambda v: (db.set_cfg("resumo_noite_hora", v), self._sincronizar_lembretes()))
         self._alterna(k, "Falar quando anotar um gasto ou Pix", "captura_falar")
         bts = acoes.bluetooth_vistos()
         k.add_widget(texto("Aparelhos Bluetooth: diga o que cada um é (fone = privado; caixa e carro = outras "
@@ -400,6 +415,15 @@ class TelaAjustes(Tela):
                                      "pri" if rot == v else "card2", alt=34, tam=12)
                                  for v, n in [("fone", "Fone"), ("caixa", "Caixa de som"), ("carro", "Carro")]],
                                altura=34))
+        lugs = db.lugares()
+        lemb = db.lembretes_lugar()
+        k.add_widget(texto("Lugares salvos (diga \"salva aqui como mercado\" quando estiver lá): " +
+                           (", ".join(l["nome"] for l in lugs) if lugs else "nenhum ainda"), 12, "sub"))
+        for r in lemb:
+            k.add_widget(Item(r["texto"], f"ao {r['ao']} · {r['lugar']}", cor=C["card2"], altura=50,
+                              ao_tocar=lambda r=r: confirmar("Apagar este lembrete por lugar?", lambda: (
+                                  db.concluir_lembrete_lugar(r["id"]), __import__("lugares").sincronizar(),
+                                  self.atualizar()), "Apagar", True)))
         k.add_widget(btn(em("🔊") + "  Testar um aviso agora", self.testar_aviso, alt=40, tam=13))
         c.add_widget(k)
 
@@ -505,12 +529,65 @@ class TelaAjustes(Tela):
         # dados
         k = Card(padding=dp(16))
         k.add_widget(texto(em("💾") + "  Seus dados", 17, negrito=True))
-        k.add_widget(texto("Tudo fica salvo só neste aparelho. Faça backup de vez em quando.", 12, "sub"))
+        k.add_widget(texto("Tudo fica salvo só neste aparelho.", 12, "sub"))
+        import backup
+        eb = backup.estado()
+        k.add_widget(texto(em("🔐") + "  Backup automático e criptografado", 15, negrito=True))
+        k.add_widget(texto("Uma vez por semana a Hope salva uma cópia cifrada (AES-256) onde você escolher, por "
+                           "exemplo numa pasta do Google Drive. Sem a sua senha, ninguém abre, nem o Google. "
+                           "Guarde a senha: sem ela não dá para restaurar.", 12, "sub"))
+        k.add_widget(texto(("Último backup: " + eb["ultimo"]) if eb["ultimo"] else
+                           ("Pronto para o primeiro backup." if eb["destino"] and eb["senha"] else
+                            "Falta: " + ", ".join(x for x, ok in [("a senha", eb["senha"]),
+                                                                    ("o lugar", eb["destino"])] if not ok)),
+                           12, "verde" if eb["ultimo"] else "sub"))
+        self._campo(k, "Senha do backup (pelo menos 6 letras)" + (" — já definida; digite outra para trocar"
+                                                                    if eb["senha"] else ""), "",
+                    lambda v: ("Senha salva " + em("✔")) if backup.definir_senha(v) else "Use pelo menos 6 letras.",
+                    password=True)
+        k.add_widget(linha(btn("Escolher onde salvar", lambda: backup.escolher_destino(
+            lambda ok: Clock.schedule_once(lambda dt: (aviso("Lugar escolhido " + em("✔") if ok else
+                                                             "Não deu para usar esse lugar"), self.atualizar()))),
+            alt=40, tam=13),
+            btn("Fazer agora", self.backup_agora, alt=40, tam=13), altura=40))
+        k.add_widget(btn("Restaurar de um backup criptografado", self.restaurar_backup, alt=38, tam=12))
+        k.add_widget(texto("Cópia simples (sem senha, na pasta Download):", 12, "sub"))
         k.add_widget(linha(btn("Exportar backup", self.exportar), btn("Importar", self.importar)))
         k.add_widget(btn("Limpar conversa da Hope", lambda: confirmar("Limpar a conversa?", lambda: (db.limpar_chat(),
                                                                                                     aviso("Conversa limpa")))))
         c.add_widget(k)
-        c.add_widget(texto("Hope 0.7 · dados em " + App.get_running_app().user_data_dir, 11, "fraco", alinh="center"))
+        c.add_widget(texto("Hope 1.0 · dados em " + App.get_running_app().user_data_dir, 11, "fraco", alinh="center"))
+
+    # ---------------------------------------------------------- backup criptografado
+    def backup_agora(self):
+        import threading
+        import backup
+        aviso("Fazendo o backup...")
+
+        def rodar():
+            erro = backup.fazer_agora()
+            Clock.schedule_once(lambda dt: (aviso(("Backup feito " + em("✔")) if not erro else f"Backup: {erro}", 4),
+                                            self.atualizar()))
+        threading.Thread(target=rodar, daemon=True).start()
+
+    def restaurar_backup(self):
+        import backup
+
+        def escolhido(uri):
+            if not uri:
+                return
+
+            def ui(dt):
+                def salvar(v):
+                    erro = backup.restaurar(uri, v["senha"])
+                    if erro:
+                        return erro
+                    aviso("Backup restaurado " + em("✔"), 4)
+                    App.get_running_app().atualizar_telas()
+                formulario("Senha do backup", [{"nome": "senha", "rotulo": "Senha", "tipo": "senha"}], salvar,
+                           extra=texto("Isso substitui os dados atuais pelos do backup.", 12, "sub"))
+            Clock.schedule_once(ui)
+        backup.escolher_arquivo(escolhido)
 
     # ---------------------------------------------------------- novas funções
     def _sincronizar_lembretes(self):

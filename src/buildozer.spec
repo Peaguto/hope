@@ -1,13 +1,18 @@
 [app]
+# marca da Hope (a bolinha do pop-up)
+icon.filename = %(source.dir)s/marca/icone.png
+icon.adaptive_foreground.filename = %(source.dir)s/marca/icone_frente.png
+icon.adaptive_background.filename = %(source.dir)s/marca/icone_fundo.png
+presplash.filename = %(source.dir)s/marca/abertura.png
+android.presplash_color = #14161F
 title = Hope
 package.name = hope
 package.domain = br.pessoal
 source.dir = .
 source.include_exts = py,png,ttf,txt,json
-source.exclude_dirs = __pycache__,bin,.buildozer,java,libs,res
-version = 0.9.1
+source.exclude_dirs = __pycache__,bin,.buildozer,java,libs,res,marca
+version = 1.0.0
 requirements = python3,kivy==2.3.1,filetype,pyjnius,android,certifi
-presplash.color = #0F1115
 orientation = portrait
 fullscreen = 0
 
@@ -17,7 +22,7 @@ services = Captura:servico_captura.py,Cerebro:servico_cerebro.py
 # INTERNET: IA da NVIDIA e Picovoice · RECORD_AUDIO: voz e "Ei Hope" · SET_ALARM: despertador/timer
 # QUERY_ALL_PACKAGES: achar apps pelo nome · SYSTEM_ALERT_WINDOW: abrir a Hope por cima de outros apps
 # FOREGROUND_SERVICE(_MICROPHONE): "Ei Hope" ouvindo com o app fechado
-android.permissions = INTERNET,ACCESS_NETWORK_STATE,RECORD_AUDIO,com.android.alarm.permission.SET_ALARM,QUERY_ALL_PACKAGES,POST_NOTIFICATIONS,FOREGROUND_SERVICE,FOREGROUND_SERVICE_MICROPHONE,SYSTEM_ALERT_WINDOW,WAKE_LOCK,REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,WRITE_EXTERNAL_STORAGE,VIBRATE,RECEIVE_BOOT_COMPLETED,USE_EXACT_ALARM,READ_CONTACTS
+android.permissions = INTERNET,ACCESS_NETWORK_STATE,RECORD_AUDIO,com.android.alarm.permission.SET_ALARM,QUERY_ALL_PACKAGES,POST_NOTIFICATIONS,FOREGROUND_SERVICE,FOREGROUND_SERVICE_MICROPHONE,SYSTEM_ALERT_WINDOW,WAKE_LOCK,REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,WRITE_EXTERNAL_STORAGE,VIBRATE,RECEIVE_BOOT_COMPLETED,USE_EXACT_ALARM,READ_CONTACTS,ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION,ACCESS_BACKGROUND_LOCATION
 
 # código nativo (leitor de notificações, Ei Hope, assistente padrão)
 android.add_src = java

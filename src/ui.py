@@ -467,7 +467,7 @@ class Alternar(Btn):
 
 def formulario(titulo, campos, ao_salvar, apagar=None, extra=None):
     """campos: lista de dicts {nome, rotulo, tipo, valor, opcoes, dica}.
-    tipo: texto | longo | numero | data | hora | escolha | bool.
+    tipo: texto | longo | numero | data | hora | escolha | bool | senha.
     ao_salvar(dict) -> True/None fecha; string = mensagem de erro."""
     j = Janela(titulo)
     ws = {}
@@ -486,7 +486,7 @@ def formulario(titulo, campos, ao_salvar, apagar=None, extra=None):
         else:
             w = Campo(text="" if v is None else (f"{v:g}" if isinstance(v, float) else str(v)),
                       hint_text=c.get("dica", ""), multiline=tipo == "longo",
-                      input_filter="float" if tipo == "numero" else None)
+                      input_filter="float" if tipo == "numero" else None, password=tipo == "senha")
         ws[c["nome"]] = (w, tipo)
         caixa.add_widget(w)
     sv.size_hint_y = None

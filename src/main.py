@@ -87,6 +87,13 @@ class HopeApp(App):
         db.abrir(self.pasta)
         import lembretes
         lembretes.iniciar(self.pasta)  # reagenda os lembretes a cada mudança na agenda
+        import lugares
+        lugares.iniciar(self.pasta)
+        import backup
+        backup.automatico()
+        import threading
+        import aprender
+        threading.Thread(target=aprender.atualizar_padroes, daemon=True).start()
         from telas.ajustes import TelaAjustes
         from telas.financas import TelaFinancas
         from telas.habitos import TelaHabitos

@@ -7,6 +7,7 @@ import captura
 import db
 import ia
 from telas.base import Item, Tela, marcador
+from ui import dinheiro as dinheiro_fmt
 from ui import (C, MESES, Barra, Card, Grafico, Janela, aviso, br_data, btn, dinheiro, em, espaco, formulario,
                 linha, lista_rolavel, menu, texto, vazio)
 
@@ -85,6 +86,21 @@ class TelaFinancas(Tela):
         k.add_widget(texto(f"Saldo geral: {dinheiro(r['saldo_total'])}", 12, [1, 1, 1, 0.7]))
         c.add_widget(k)
         c.add_widget(btn(em("✨") + "  Analisar meu mês com a Hope", self.analisar, "card"))
+        c.add_widget(btn(em("📄") + "  Conferir a fatura do cartão (PDF ou foto)", self.conferir_fatura, "card"))
+        # assinaturas e mensalidades (gastos que se repetem todo mês)
+        try:
+            import dinheiro as olho_dinheiro  # (não confundir com a função dinheiro() que formata valores)
+            ass = olho_dinheiro.assinaturas()
+        except Exception:
+            ass = []
+        if ass:
+            k2 = Card()
+            k2.add_widget(texto(em("🔁") + f"  Assinaturas e mensalidades · {dinheiro_fmt(sum(a['valor'] for a in ass))}"
+                                "/mês", 14, negrito=True))
+            for a in ass[:8]:
+                k2.add_widget(linha(texto(a["descricao"], 13), texto(f"{dinheiro_fmt(a['valor'])} · dia {a['dia']}", 13,
+                                                                      alinh="right"), altura=22))
+            c.add_widget(k2)
         # capturas das notificações esperando confirmação
         pend = captura.pendentes()
         if pend:
@@ -141,6 +157,52 @@ class TelaFinancas(Tela):
                                     width=dp(30)),
                               ("+ " if ent else "- ") + dinheiro(t["valor"]), cor_direita="verde" if ent else "texto",
                               ao_tocar=lambda t=t: form_transacao(t["tipo"], t, self.atualizar)))
+
+    def conferir_fatura(self):
+        """Você escolhe a fatura; a IA lê e a Hope mostra o que ainda não foi anotado."""
+        import threading
+        import fatura
+        from kivy.clock import Clock
+        j = Janela("Conferir a fatura")
+        t = texto("Escolha o PDF ou a foto da fatura...", 14)
+        j.card.add_widget(t)
+        lista = texto("", 13, "sub")
+        j.card.add_widget(lista)
+        j.card.add_widget(btn("Fechar", j.dismiss))
+        j.open()
+
+        def escolhido(caminho, tipo):
+            if not caminho:
+                Clock.schedule_once(lambda dt: setattr(t, "text", tipo))
+                return
+            Clock.schedule_once(lambda dt: setattr(t, "text", "Lendo a fatura com a IA (pode levar até 1 minuto)..."))
+
+            def rodar():
+                try:
+                    dados = fatura.ler(fatura.imagens(caminho, tipo))
+                    ja, falta = fatura.conferir(dados["itens"])
+                except Exception as e:
+                    msg = str(e)
+                    Clock.schedule_once(lambda dt: setattr(t, "text", f"[color=#FF5D6C]{msg}[/color]"))
+                    return
+
+                def ui(dt):
+                    total = dados.get("total")
+                    t.text = (f"Li {len(dados['itens'])} lançamentos" + (f" (total {dinheiro_fmt(total)})"
+                              if isinstance(total, (int, float)) else "") +
+                              f". {len(ja)} já estavam anotados; faltam {len(falta)}.")
+                    lista.text = "\n".join(f"• {i['data'][8:10]}/{i['data'][5:7]} {i['descricao']} — "
+                                           f"{dinheiro_fmt(i['valor'])}" for i in falta[:15])
+                    if falta:
+                        def anotar_tudo():
+                            n = fatura.anotar(falta)
+                            aviso(f"Anotei {n} lançamento(s) " + em("✔"))
+                            j.dismiss()
+                            self.atualizar()
+                        j.card.add_widget(btn(f"Anotar os {len(falta)} que faltam", anotar_tudo, "pri"))
+                Clock.schedule_once(ui)
+            threading.Thread(target=rodar, daemon=True).start()
+        fatura.escolher(escolhido)
 
     def _revisar(self, p):
         cats = db.CATEGORIAS_SAIDA if p["tipo"] == "saida" else db.CATEGORIAS_ENTRADA

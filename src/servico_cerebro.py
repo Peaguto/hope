@@ -107,10 +107,21 @@ def main():
     try:
         import acoes  # noqa: F401
         import ia  # noqa: F401
+        import aprender  # noqa: F401
     except Exception as e:
         print(f"[cerebro] aviso ao carregar a IA: {e}")
     import lembretes
     lembretes.iniciar(pasta)
+    try:
+        import lugares
+        lugares.iniciar(pasta)
+    except Exception as e:
+        print(f"[cerebro] aviso nos lugares: {e}")
+    try:
+        import aprender
+        threading.Thread(target=aprender.atualizar_padroes, daemon=True).start()
+    except Exception as e:
+        print(f"[cerebro] aviso nos padrões: {e}")
     # escolhe o modelo forte (tarefas em apps) que está respondendo mais rápido hoje
     try:
         import ia

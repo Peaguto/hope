@@ -50,7 +50,7 @@ if ANDROID:
             c = _CLASSES[nome] = autoclass("br.pessoal.hope." + nome)
         return c
 
-    for _n in ("HopeWakeService", "HopeOuvido", "HopeContatos", "HopeBloqueio", "HopeContexto", "HopeLembretes", "HopeOlhos", "HopeLocal", "HopeTts",
+    for _n in ("HopeWakeService", "HopeOuvido", "HopeContatos", "HopeBloqueio", "HopeLugares", "HopeArquivo", "HopeWidget", "HopeBackup", "HopeContexto", "HopeLembretes", "HopeOlhos", "HopeLocal", "HopeTts",
                "HopeVoz", "HopeOverlay", "Avisos"):
         try:
             _classe(_n)
@@ -199,6 +199,69 @@ def ligar(numero):
     try:
         _start(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + n)))
         return _ok(f"discador aberto com {n} (é só tocar em ligar)")
+    except Exception as e:
+        return _erro(e)
+
+
+# ---------------------------------------------------------------- mídia (atalho, sem mexer na tela)
+TECLAS_MIDIA = {"tocar": 126, "pausar": 127, "tocar_pausar": 85, "proxima": 87, "anterior": 88, "parar": 86}
+
+
+def midia(acao="tocar_pausar"):
+    """Controla a música/vídeo tocando (Spotify, YouTube Music...) como o botão do fone."""
+    cod = TECLAS_MIDIA.get(acao)
+    if cod is None:
+        return _erro(f"ação de mídia desconhecida: {acao}")
+    if not ANDROID:
+        return _sim(f"mídia: {acao}")
+    try:
+        KeyEvent = autoclass("android.view.KeyEvent")
+        am = _ctx().getSystemService(Context.AUDIO_SERVICE)
+        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, cod))
+        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, cod))
+        return _ok({"tocar": "tocando", "pausar": "pausado", "tocar_pausar": "play/pause",
+                    "proxima": "próxima faixa", "anterior": "faixa anterior", "parar": "parado"}[acao])
+    except Exception as e:
+        return _erro(e)
+
+
+def localizacao_liberada():
+    if not ANDROID:
+        return True
+    try:
+        return bool(_classe("HopeLugares").liberado(_ctx()))
+    except Exception:
+        return False
+
+
+def localizacao_sempre():
+    if not ANDROID:
+        return True
+    try:
+        return bool(_classe("HopeLugares").liberadoSempre(_ctx()))
+    except Exception:
+        return False
+
+
+def pedir_localizacao():
+    if not ANDROID:
+        return _sim("pedir localização")
+    try:
+        from android.permissions import request_permissions  # type: ignore
+        request_permissions(["android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION"])
+        return _ok("pedido aberto")
+    except Exception as e:
+        return _erro(e)
+
+
+def pedir_localizacao_sempre():
+    """Android 11+: "o tempo todo" só se escolhe na tela de permissões do app."""
+    if not ANDROID:
+        return _sim("abrir permissões do app")
+    try:
+        i = Intent("android.settings.APPLICATION_DETAILS_SETTINGS", Uri.parse("package:" + _ctx().getPackageName()))
+        _start(i)
+        return _ok("abra Permissões > Localização > Permitir o tempo todo")
     except Exception as e:
         return _erro(e)
 

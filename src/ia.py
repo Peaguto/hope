@@ -72,9 +72,17 @@ def modelo_agente():
     return m
 
 
-def escolher_agente(ao_fim=None):
-    """Testa os modelos fortes com uma chamada de ferramenta e guarda o mais rápido que funcionou."""
+def escolher_agente(ao_fim=None, forcar=False):
+    """Testa os modelos fortes com uma chamada de ferramenta e guarda o mais rápido que funcionou.
+    Sem forcar: no máximo uma vez por dia e só 60 s depois de chamado (não disputa com a 1ª pergunta)."""
+    hoje = datetime.now().strftime("%Y-%m-%d")
+    if not forcar and db.cfg("agente_testado_em", "") == hoje:
+        return
+
     def rodar():
+        if not forcar:
+            time.sleep(60)
+        db.set_cfg("agente_testado_em", hoje)
         try:
             existentes = set(listar_modelos())
         except ErroIA as e:
@@ -219,7 +227,7 @@ FERRAMENTAS = [
     _f("lembrar", "Guarda um fato duradouro sobre o usuário (gostos, rotina, pessoas, objetivos, saúde, "
        "trabalho, preferências de como ele quer ser tratado). Use sempre que aprender algo novo e útil.",
        {"fato": S, "tipo": {"type": "string", "enum": ["pessoal", "rotina", "pessoas", "trabalho", "saude",
-                                                       "financas", "preferencia", "objetivo", "geral"]}},
+                                                       "financas", "preferencia", "objetivo", "geral", "regra"]}},
        ["fato"]),
     _f("esquecer", "Apaga um fato da memória pelo id (quando o usuário pedir ou o fato ficou errado).",
        {"id": I}, ["id"]),
@@ -250,6 +258,7 @@ FERRAMENTAS = [
     _f("listar_transacoes", "Lista as transações de um mês.", {"ano": I, "mes": I}),
     _f("apagar_transacao", "Apaga uma transação.", {"id": I}, ["id"]),
     _f("marcar_conta_paga", "Marca uma conta a pagar como paga.", {"id": I}, ["id"]),
+    _f("assinaturas", "Gastos que se repetem todo mês (assinaturas, mensalidades), com valor e próxima cobrança."),
     _f("capturas_recentes", "Gastos e Pix capturados automaticamente das notificações do banco/Carteira do Google "
        "(status registrado, pendente ou ignorado)."),
     _f("aprovar_captura", "Confirma uma captura pendente, opcionalmente mudando categoria e descrição.",
@@ -285,6 +294,15 @@ FERRAMENTAS = [
     _f("pesquisar_web", "Abre uma pesquisa no Google.", {"consulta": S}, ["consulta"]),
     _f("abrir_mapa", "Mostra um lugar no mapa ou inicia navegação.", {"lugar": S, "navegar": B}, ["lugar"]),
     _f("ligar", "Abre o discador com um número.", {"numero": S}, ["numero"]),
+    _f("salvar_lugar", "Salva o lugar onde o usuário está AGORA com um nome (\"salva aqui como mercado\").",
+       {"nome": S}, ["nome"]),
+    _f("lembrete_lugar", "Lembrete ao chegar (ou sair) de um lugar salvo: \"quando eu chegar no mercado, me lembra "
+       "do pão\".", {"lugar": S, "texto": S, "ao": {"type": "string", "enum": ["chegar", "sair"]}},
+       ["lugar", "texto"]),
+    _f("listar_lugares", "Lugares salvos e lembretes por lugar ativos."),
+    _f("midia", "Controla a música ou vídeo que está tocando, sem abrir app: tocar, pausar, próxima, anterior.",
+       {"acao": {"type": "string", "enum": ["tocar", "pausar", "tocar_pausar", "proxima", "anterior", "parar"]}},
+       ["acao"]),
     _f("buscar_contato", "Procura na agenda do celular pelo nome e devolve nomes completos e números.",
        {"nome": S}, ["nome"]),
     _f("mensagem", "Abre a conversa do WhatsApp (ou SMS) com o texto já escrito. 'numero' pode ser o número OU o "
@@ -341,6 +359,34 @@ def _tocar(numero=0, texto="", confirmado=False, segurar=False):
     return r
 
 
+def _registrar(**a):
+    """Registra e já devolve os alertas (orçamento estourando, gasto fora do padrão) para a Hope avisar."""
+    tid = db.registrar_transacao(**a)
+    r = {"ok": True, "id": tid}
+    try:
+        import dinheiro
+        al = dinheiro.alertas_apos(a.get("tipo", "saida"), float(a.get("valor") or 0), a.get("categoria", "Outros"),
+                                   a.get("descricao", ""))
+        if al:
+            r["alertas"] = al
+    except Exception:
+        pass
+    return r
+
+
+def _abrir_app_com_rotinas(nome):
+    """Abre o app e já entrega os caminhos que deram certo nele antes (a Hope aprende a usar cada app)."""
+    r = acoes.abrir_app(nome)
+    try:
+        rot = db.rotinas_do_app(nome)
+        if isinstance(r, dict) and rot:
+            r["caminhos_que_deram_certo_antes"] = [f"pedido: {x['pedido'][:80]} -> passos: {x['passos']}"
+                                                   for x in rot]
+    except Exception:
+        pass
+    return r
+
+
 def _habito_por_nome(nome, data="", feito=True):
     h = db.achar_habito(nome)
     if not h:
@@ -376,7 +422,8 @@ EXECUTORES = {
     "criar_evento": lambda **a: {"ok": True, "id": db.criar_evento(**a)},
     "ver_agenda": lambda de, ate: db.eventos_entre(de, ate),
     "apagar_evento": lambda id: (db.apagar_evento(id), {"ok": True})[1],
-    "registrar_transacao": lambda **a: {"ok": True, "id": db.registrar_transacao(**a)},
+    "registrar_transacao": lambda **a: _registrar(**a),
+    "assinaturas": lambda: __import__("dinheiro").assinaturas(),
     "resumo_financeiro": lambda ano=None, mes=None: db.resumo_mes(ano, mes),
     "listar_transacoes": lambda ano=None, mes=None: db.transacoes_mes(
         ano or datetime.now().year, mes or datetime.now().month),
@@ -400,7 +447,6 @@ EXECUTORES = {
     "panorama": lambda: db.panorama(),
     "despertador": lambda hora, minuto, rotulo="Hope": acoes.despertador(hora, minuto, rotulo),
     "timer": lambda segundos, rotulo="Hope": acoes.timer(segundos, rotulo),
-    "abrir_app": lambda nome: acoes.abrir_app(nome),
     "listar_apps": lambda: acoes.listar_apps(),
     "abrir_link": lambda url: acoes.abrir_link(url),
     "pesquisar_web": lambda consulta: acoes.pesquisar_web(consulta),
@@ -408,6 +454,13 @@ EXECUTORES = {
     "ligar": lambda numero: acoes.ligar(numero),
     "mensagem": lambda numero, texto, app="whatsapp": acoes.mensagem(numero, texto, app),
     "buscar_contato": lambda nome: acoes.buscar_contato(nome),
+    "midia": lambda acao="tocar_pausar": acoes.midia(acao),
+    "salvar_lugar": lambda nome: __import__("lugares").salvar_aqui(nome),
+    "lembrete_lugar": lambda lugar, texto, ao="chegar": __import__("lugares").criar_lembrete(lugar, texto, ao),
+    "listar_lugares": lambda: {"lugares": [l["nome"] for l in db.lugares()],
+                               "lembretes": [{"id": r["id"], "lugar": r["lugar"], "texto": r["texto"], "ao": r["ao"]}
+                                             for r in db.lembretes_lugar()]},
+    "abrir_app": lambda nome: _abrir_app_com_rotinas(nome),
     "compartilhar": lambda texto: acoes.compartilhar(texto),
     "lanterna": lambda ligar=True: acoes.lanterna(ligar),
     "volume": lambda nivel: acoes.volume(nivel),
@@ -433,7 +486,8 @@ ROTULOS = {"lembrar": "aprendi algo sobre você", "criar_tarefa": "tarefa criada
            "marcar_conta_paga": "conta paga", "editar_tarefa": "tarefa editada", "apagar_evento": "compromisso apagado",
            "apagar_transacao": "transação apagada", "volume": "volume", "abrir_mapa": "mapa",
            "abrir_link": "link", "pesquisar_web": "pesquisa", "abrir_config": "configurações",
-           "compartilhar": "compartilhar", "tocar_tela": "toquei na tela", "escrever_tela": "escrevi na tela",
+           "compartilhar": "compartilhar", "midia": "música", "salvar_lugar": "lugar salvo",
+           "lembrete_lugar": "lembrete por lugar", "tocar_tela": "toquei na tela", "escrever_tela": "escrevi na tela",
            "rolar_tela": "rolei a tela", "botao_sistema": "botão do sistema", "ver_tela": "li a tela"}
 
 
@@ -475,13 +529,17 @@ Como agir:
 - Respostas curtas e naturais (2 a 4 frases), como fala; listas só quando ajudarem. Sem markdown pesado.
 - Quando o pedido for uma ação (criar, marcar, registrar, abrir, despertar...), USE AS FERRAMENTAS e depois confirme em uma frase.
 - Converta datas relativas ("amanhã", "sexta", "dia 5") para AAAA-MM-DD sozinha.
+- Se registrar_transacao voltar com "alertas", avise o usuário em uma frase.
 - Gasto citado de passagem ("gastei 30 no almoço") = registrar_transacao saida, categoria certa.
+- Quando o usuário te CORRIGIR ("não faz assim", "já falei que..."), chame lembrar com tipo "regra",
+  escrito como instrução para você, e siga dali em diante.
 - APRENDA: quando o usuário contar algo duradouro sobre ele (gosto, rotina, pessoa, objetivo, saúde,
   trabalho, como quer ser tratado), chame lembrar sem perguntar. Não guarde o que é passageiro.
 - Use o que você já sabe dele para personalizar conselhos. Nunca invente dados: consulte as ferramentas.
 - Mensagens: NUNCA peça o número. Use o nome ("Maria") em mensagem ou buscar_contato; se houver mais de um
   contato com o nome, pergunte qual. Se o app já estiver aberto na conversa certa, use a tela direto.
 - Dê conselhos práticos de finanças, produtividade e saúde quando fizer sentido, sem sermão.
+- Música/vídeo tocando (pausar, próxima...): use midia, sem abrir app.
 - TAREFAS EM APPS (você é um agente que usa o celular como uma pessoa): para qualquer pedido de fazer algo
   num app, aja sozinho até terminar, sem pedir informações que dá para achar na tela ou na agenda:
   1) abra o app (abrir_app já devolve a tela) ou use mensagem para conversas; 2) leia a tela; 3) escolha o
@@ -495,8 +553,12 @@ Como agir:
 - Botão sem volta (enviar, pagar, excluir, ligar, comprar): pergunte antes, dizendo exatamente o que vai
   acontecer, e só toque com confirmado=true depois do sim do usuário.
 
+REGRAS QUE O USUÁRIO TE DEU (siga sempre, acima de tudo):
+{chr(10).join(f"- {m['fato']}" for m in mem if m['tipo'] == 'regra') or "- (nenhuma)"}
+
 O que você já sabe do usuário (id: fato):
-{chr(10).join(f"- {m['id']}: [{m['tipo']}] {m['fato']}" for m in mem) or "- (nada ainda; vá aprendendo)"}
+{chr(10).join(f"- {m['id']}: [{m['tipo']}] {m['fato']}" for m in mem if m['tipo'] != 'regra')
+ or "- (nada ainda; vá aprendendo)"}
 
 Situação de hoje: {json.dumps(resumo, ensure_ascii=False)}"""
 
@@ -516,6 +578,10 @@ def conversar(texto, ao_terminar, ao_acao=None, salvar=True, voz=False, bloquead
             else:
                 resposta = _conversar(texto, ao_acao, salvar, voz, bloqueado)
             ao_terminar(resposta, None)
+            if salvar:
+                # revisa a conversa em segundo plano e guarda o que der para aprender
+                import aprender
+                aprender.revisar_em_segundo_plano()
         except ErroRede as e:
             # sem internet / NVIDIA fora: a IA do próprio celular responde
             if db.cfg("ia_local_reserva", "1") == "1" and acoes.ia_local_instalada():
@@ -565,6 +631,18 @@ abrir app, mexer na tela, mandar mensagem, ligar ou pesquisar, NÃO tente: respo
 [DESBLOQUEAR] e uma frase curta dizendo o que vai fazer depois que ele desbloquear."""
 
 
+def _guardar_rotina(pedido, app, feitos):
+    """Tarefa em app que terminou bem (último passo de tela deu certo): guarda o caminho para a próxima vez."""
+    try:
+        tela = [f for f in feitos if f[0] in ("tocar_tela", "escrever_tela", "rolar_tela", "mensagem", "abrir_app")]
+        if not app or len(tela) < 2 or not feitos[-1][2]:
+            return
+        passos = " > ".join(d for _n, d, ok in feitos if ok and _n != "ver_tela")
+        db.salvar_rotina(app, pedido, passos[:400])
+    except Exception as e:
+        print(f"[ia] não guardei a rotina: {e}")
+
+
 def _descreve_passo(nome, args):
     a = args or {}
     return {"abrir_app": f"abrindo {a.get('nome', 'o app')}", "ver_tela": "olhando a tela",
@@ -580,8 +658,9 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False):
     _ultimo_pedido["turno"] += 1
     msgs = [{"role": "system", "content": _sistema() + (MODO_VOZ if voz else "") +
              (MODO_BLOQUEADO if bloqueado else "")}]
-    for m in db.historico(int(db.cfg("memoria_curta", "20") or 20)):
-        msgs.append({"role": m["papel"], "content": m["conteudo"]})
+    for m in db.historico(int(db.cfg("memoria_curta", "10") or 10)):
+        c = m["conteudo"]
+        msgs.append({"role": m["papel"], "content": c if len(c) <= 700 else c[:700] + "..."})
     conteudo = texto
     usou_ferramenta = False
     cobrancas = 0
@@ -599,11 +678,14 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False):
     usar_ferramentas = db.cfg("ferramentas", "1") != "0"
     ferramentas = [f for f in FERRAMENTAS if not (bloqueado and f["function"]["name"] in FERRAMENTAS_TELA)]
     # pedido de fazer algo em app: já começa com o modelo forte (raciocina melhor em vários passos)
-    agente = bool(PEDE_APP.search(texto)) and not bloqueado
+    agente = False  # vira True só quando a IA usar uma ferramenta de tela (conversa normal fica rápida)
+    pode_agente = bool(PEDE_APP.search(texto)) and not bloqueado
     agente_falhou = False
+    feitos = []        # (ferramenta, descrição, ok) desta tarefa
+    app_da_tarefa = ""
     progresso["passo"] = "pensando"
     for passo in range(25):
-        if passo >= 6 and not agente:
+        if passo >= 6 and not (agente or pode_agente):
             break
         usar = modelo_agente() if (agente and not agente_falhou) else modelo()
         corpo = {"model": usar, "messages": msgs, "temperature": float(db.cfg("temperatura", "0.5") or 0.5),
@@ -611,6 +693,7 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False):
         if usar_ferramentas:
             corpo["tools"] = ferramentas
             corpo["tool_choice"] = "auto"
+        t_chamada = time.time()
         try:
             if usar != modelo():
                 try:
@@ -631,6 +714,9 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False):
             raise
         msg = r["choices"][0]["message"]
         chamadas = msg.get("tool_calls") or []
+        uso = r.get("usage") or {}
+        print(f"[ia] {corpo['model'].split('/')[-1]}: {time.time() - t_chamada:.1f}s, "
+              f"{uso.get('prompt_tokens', '?')} tokens de entrada, {len(chamadas)} ferramenta(s)")
         if not chamadas:
             resposta = (msg.get("content") or "").strip()
             # alguns modelos "pensam" em voz alta entre <think> e </think>
@@ -649,6 +735,7 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False):
                 resposta = ("Não consegui fazer isso agora: eu não cheguei a abrir nem ver o app de verdade. "
                             "Pode me pedir de novo?")
             progresso["passo"] = ""
+            _guardar_rotina(texto, app_da_tarefa, feitos)
             if bloqueado and resposta.startswith("[DESBLOQUEAR]"):
                 resposta = resposta.replace("[DESBLOQUEAR]", "", 1).strip() or "Desbloqueie que eu continuo."
                 _ultimo_pedido["precisa_desbloquear"] = True
@@ -670,6 +757,16 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False):
                 res = {"ok": False, "erro": "celular bloqueado: responda com [DESBLOQUEAR]"}
             else:
                 res = executar(nome, args)
+            ok_passo = not (isinstance(res, dict) and res.get("ok") is False)
+            feitos.append((nome, _descreve_passo(nome, args), ok_passo))
+            if nome == "abrir_app":
+                app_da_tarefa = (args or {}).get("nome", "") or app_da_tarefa
+            elif nome == "mensagem" and not app_da_tarefa:
+                app_da_tarefa = (args or {}).get("app", "whatsapp") or "whatsapp"
+            try:
+                db.registrar_passo(texto, nome, ok_passo, _descreve_passo(nome, args))
+            except Exception:
+                pass
             # diagnóstico no logcat: só o nome da ferramenta e se deu certo (nunca o conteúdo/dados)
             if isinstance(res, dict) and res.get("ok") is False:
                 print(f"[ia] ferramenta {nome}: ERRO {str(res.get('erro', ''))[:200]}")

@@ -32,6 +32,15 @@ def main():
         if db.cfg("captura_avisar", "1") == "1":
             titulo, texto = captura.frase_aviso(r)
             Avisos.notificar(servico, titulo, texto)
+        # alertas de dinheiro (orçamento, gasto fora do padrão)
+        try:
+            import dinheiro
+            if r.get("status") == "registrado":
+                for a in dinheiro.alertas_apos(r["tipo"], r["valor"], r["categoria"], r.get("descricao", "")):
+                    Avisos.notificar(servico, "Hope: de olho no dinheiro", a)
+                    HopeLembretes.falarSozinha(servico, a, "Tenho um alerta de gastos para você.")
+        except Exception as e:
+            print(f"[captura] alerta: {e}")
         if db.cfg("captura_falar", "1") == "1":
             try:
                 completa, discreta = captura.frase_falada(r)
