@@ -26,7 +26,7 @@ from jnius import autoclass  # noqa: E402
 import db  # noqa: E402
 
 PythonService = autoclass("org.kivy.android.PythonService")
-OCIOSO_MAX = 600  # segundos sem pedido até desligar
+OCIOSO_MAX = 1800  # segundos sem pedido até desligar (30 min)
 TOKEN = secrets.token_hex(16)
 ultimo_uso = time.time()
 

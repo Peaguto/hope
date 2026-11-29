@@ -18,12 +18,92 @@ TIPOS_MEM = ["pessoal", "rotina", "pessoas", "trabalho", "saude", "financas", "p
 
 class TelaAjustes(Tela):
     titulo = "Ajustes"
+    ITENS_PERMISSAO = [
+        ("Acesso a notificações", "para anotar gastos do cartão e Pix sozinha",
+         acoes.notificacoes_liberadas, acoes.abrir_acesso_notificacoes),
+        ("Sobrepor a outros apps", "para aparecer por cima quando você diz \"Ei Hope\"",
+         acoes.pode_sobrepor, acoes.pedir_sobreposicao),
+        ("Sem economia de bateria", "para o Android não desligar o \"Ei Hope\"",
+         acoes.bateria_liberada, acoes.pedir_bateria),
+        ("Assistente padrão", "escolha a Hope em \"App assistente digital\" (segurar home/ligar)",
+         None, acoes.abrir_assistente_padrao),
+    ]
 
     def __init__(self, **kw):
         super().__init__(**kw)
         self.acao_topo(em("✖"), lambda: self.app.ir("inicio"))
         self.sv, self.caixa = lista_rolavel(12)
         self.corpo.add_widget(self.sv)
+        self.l_voz_neural = self.l_ei_estado = self.l_ei_msg = None
+        self.permissoes = []
+        self._estado_voz = None
+
+    # ---------------------------------------------------------- tempo real
+    def on_enter(self, *a):
+        Clock.schedule_interval(self._tique, 1.5)
+
+    def on_leave(self, *a):
+        Clock.unschedule(self._tique)
+
+    def _tique(self, dt):
+        """Atualiza só os estados (sem refazer a tela: não perde o que você está digitando)."""
+        if self.l_voz_neural is not None:
+            est = voz.neural_estado()[0]
+            self.l_voz_neural.text = self._texto_voz_neural()
+            # mudou de fase (ex.: terminou de baixar): refaz a tela para mostrar/esconder o botão de baixar
+            if est != self._estado_voz and est in ("pronto", "erro", "ausente") and not self._digitando():
+                self.atualizar()
+                return
+        self._mostrar_estado_ei()
+        self._mostrar_permissoes()
+
+    def _digitando(self):
+        from kivy.uix.textinput import TextInput
+        return any(isinstance(w, TextInput) and w.focus for w in self.caixa.walk())
+
+    def _texto_voz_neural(self):
+        est, prog, det = voz.neural_estado()
+        return {"pronto": "[color=#35C98A]Voz neural pronta (no celular, sem internet)[/color]",
+                "baixando": f"Baixando a voz neural: {prog}% de 122 MB",
+                "instalando": "Instalando a voz neural...", "carregando": "Carregando a voz neural...",
+                "erro": f"[color=#FF5D6C]Não consegui preparar a voz: {det}[/color]",
+                "ausente": "A voz neural ainda não foi baixada (122 MB, uma vez só). Enquanto isso, "
+                           "a Hope usa a voz do celular."}.get(est, est)
+
+    def _mostrar_estado_ei(self):
+        if self.l_ei_estado is None:
+            return
+        estado, msg = acoes.ei_hope_estado()
+        rot = {"ouvindo": "[color=#35C98A]ouvindo[/color]", "pausado": "pausado (conversando com você)",
+               "preparando": "preparando...", "conversando": "conversando com você",
+               "erro": "[color=#FF5D6C]com problema[/color]", "desligado": "desligado",
+               "pc": "no PC é o atalho Ctrl+Espaço"}.get(estado, estado)
+        self.l_ei_estado.text = f"Estado: {rot}"
+        self.l_ei_msg.text = (f"[color=#FF5D6C]{msg}[/color]" if estado == "erro" else msg) if estado != "pc" else ""
+
+    def _mostrar_permissoes(self):
+        for l, nome, verificar in self.permissoes:
+            ok = verificar() if verificar else None
+            marca = em("✔") if ok else (em("✖") if ok is False else em("👉"))
+            cor = "#35C98A" if ok else ("#FF5D6C" if ok is False else "#A79BFF")
+            l.text = f"[color={cor}]{marca}[/color]  {nome}"
+
+    def _campo(self, k, rotulo, valor, ao_salvar, password=False, multiline=False, dica=""):
+        """Campo com o seu próprio botão Salvar."""
+        k.add_widget(texto(rotulo, 12, "sub"))
+        campo = Campo(text=valor or "", password=password, multiline=multiline, hint_text=dica)
+
+        def salvar():
+            r = ao_salvar(campo.text.strip())
+            campo.focus = False
+            aviso(r if isinstance(r, str) else "Salvo " + em("✔"))
+        b = btn("Salvar", salvar, "pri", larg=90, alt=44, tam=13)
+        if multiline:
+            k.add_widget(campo)
+            k.add_widget(linha(texto("", 12), b, altura=44))
+        else:
+            k.add_widget(linha(campo, b, altura=44))
+        return campo
 
     def atualizar(self):
         voz.sincronizar_nativo()  # qualquer mudança aqui (voz, nome) vale também para o pop-up
@@ -33,31 +113,23 @@ class TelaAjustes(Tela):
         # IA
         k = Card(padding=dp(16))
         k.add_widget(texto(em("🧠") + "  Inteligência (NVIDIA)", 17, negrito=True))
-        k.add_widget(texto("Chave da API (começa com nvapi-). Fica só neste aparelho e não vai no backup.", 12, "sub"))
-        self.c_chave = Campo(text=ia.chave(), password=True, hint_text="nvapi-...")
-        k.add_widget(self.c_chave)
-        k.add_widget(texto("Modelo", 12, "sub"))
-        self.c_modelo = Campo(text=ia.modelo())
-        k.add_widget(self.c_modelo)
+        self.c_chave = self._campo(k, "Chave da API (começa com nvapi-). Fica só neste aparelho e não vai no backup.",
+                                   ia.chave(), lambda v: db.set_cfg("api_key", v), password=True, dica="nvapi-...")
+        self.c_modelo = self._campo(k, "Modelo", ia.modelo(),
+                                    lambda v: db.set_cfg("modelo", v or ia.MODELO_PADRAO))
         self.l_teste = texto("", 13, "sub")
         k.add_widget(linha(btn("Escolher modelo", self.escolher_modelo, alt=40, tam=13),
-                           btn("Testar", self.testar, alt=40, tam=13), btn("Salvar", self.salvar_ia, "pri", alt=40, tam=13),
-                           altura=40))
+                           btn("Testar velocidade", self.testar, alt=40, tam=13), altura=40))
         k.add_widget(self.l_teste)
         c.add_widget(k)
 
         # você e a Hope
         k = Card(padding=dp(16))
         k.add_widget(texto(em("💜") + "  Você e a Hope", 17, negrito=True))
-        k.add_widget(texto("Como a Hope te chama", 12, "sub"))
-        nome = Campo(text=db.cfg("nome_usuario", ""), hint_text="Seu nome ou apelido")
-        k.add_widget(nome)
-        k.add_widget(texto("Personalidade da Hope", 12, "sub"))
-        pers = Campo(text=db.cfg("personalidade", ""), multiline=True,
-                     hint_text="Ex.: carinhosa e direta, me chama na responsa, usa humor, sem formalidade")
-        k.add_widget(pers)
-        k.add_widget(btn("Salvar", lambda: (db.set_cfg("nome_usuario", nome.text.strip()),
-                                            db.set_cfg("personalidade", pers.text.strip()), aviso("Salvo")), "pri"))
+        self._campo(k, "Como a Hope te chama", db.cfg("nome_usuario", ""),
+                    lambda v: (db.set_cfg("nome_usuario", v), voz.sincronizar_nativo()), dica="Seu nome ou apelido")
+        self._campo(k, "Personalidade da Hope", db.cfg("personalidade", ""), lambda v: db.set_cfg("personalidade", v),
+                    multiline=True, dica="Ex.: carinhosa e direta, me chama na responsa, usa humor, sem formalidade")
         c.add_widget(k)
 
         # memória
@@ -88,24 +160,22 @@ class TelaAjustes(Tela):
                                                               "internet": False, "instalada": True})
                                                  if nome_voz else "Padrão do celular (português)")),
                          self.escolher_voz, "card2", alt=40, tam=13))
+        self.l_voz_neural = None
+        self._estado_voz = None
         if voz.eh_neural(nome_voz) and acoes.ANDROID:
-            est, prog, det = voz.neural_estado()
-            msgs = {"pronto": "[color=#35C98A]Voz neural pronta (no celular, sem internet)[/color]",
-                    "baixando": f"Baixando a voz neural: {prog}% de 122 MB",
-                    "instalando": "Instalando a voz neural...", "carregando": "Carregando a voz neural...",
-                    "erro": f"[color=#FF5D6C]Não consegui preparar a voz: {det}[/color]",
-                    "ausente": "A voz neural ainda não foi baixada (122 MB, uma vez só). Enquanto isso, "
-                               "a Hope usa a voz do celular."}
-            k.add_widget(linha(texto(msgs.get(est, est), 12, "sub"), btn(em("🔄"), self.atualizar, larg=44, alt=32),
-                               altura=36))
+            est = voz.neural_estado()[0]
+            self._estado_voz = est
+            self.l_voz_neural = texto(self._texto_voz_neural(), 12, "sub")
+            k.add_widget(self.l_voz_neural)  # atualiza sozinho (ver _tique)
             if est in ("ausente", "erro"):
-                k.add_widget(btn(em("⬇️") + "  Baixar a voz neural agora", lambda: (voz.neural_preparar(),
-                                 Clock.schedule_once(lambda dt: self.atualizar(), 1)), "pri", alt=40, tam=13))
+                k.add_widget(btn(em("⬇️") + "  Baixar a voz neural agora", lambda: voz.neural_preparar(),
+                                 "pri", alt=40, tam=13))
         for titulo, chave, opcoes in [
                 ("Velocidade", "voz_vel", [("0.8", "Devagar"), ("1.0", "Normal"), ("1.2", "Rápida"), ("1.4", "Bem rápida")]),
                 ("Tom", "voz_tom", [("0.85", "Mais grave"), ("1.0", "Normal"), ("1.15", "Mais agudo")])]:
             atual = db.cfg(chave, "1.0")
-            k.add_widget(texto(titulo, 12, "sub"))
+            k.add_widget(texto(titulo + (" (só para as vozes do celular; a voz neural não muda o tom)"
+                                         if chave == "voz_tom" and voz.eh_neural(nome_voz) else ""), 12, "sub"))
             k.add_widget(linha(*[btn(n, lambda v=v, chave=chave: (db.set_cfg(chave, v), self.atualizar()),
                                      "pri" if v == atual else "card2", alt=36, tam=12) for v, n in opcoes], altura=36))
         k.add_widget(btn(em("🔊") + "  Ouvir um exemplo", self.exemplo_voz, alt=40, tam=13))
@@ -122,20 +192,25 @@ class TelaAjustes(Tela):
         # Ei Hope
         k = Card(padding=dp(16))
         k.add_widget(texto(em("👂") + "  \"Ei Hope\"", 17, negrito=True))
-        estado, msg = acoes.ei_hope_estado()
-        rot = {"ouvindo": "[color=#35C98A]ouvindo[/color]", "pausado": "pausado", "preparando": "preparando...",
-               "erro": "[color=#FF5D6C]com problema[/color]", "desligado": "desligado",
-               "pc": "no PC é o atalho Ctrl+Espaço"}.get(estado, estado)
-        k.add_widget(linha(texto(f"Estado: {rot}", 14), btn(em("🔄"), self.atualizar, larg=44, alt=32), altura=32))
-        if msg and estado != "pc":
-            k.add_widget(texto(msg, 12, "vermelho" if estado == "erro" else "sub"))
+        self.l_ei_estado = texto("", 14)
+        self.l_ei_msg = texto("", 12, "sub")
+        k.add_widget(self.l_ei_estado)  # os dois se atualizam sozinhos (ver _tique)
+        k.add_widget(self.l_ei_msg)
+        self._mostrar_estado_ei()
         k.add_widget(texto("A frase é reconhecida no próprio celular (o áudio não sai do aparelho). Funciona sem "
                            "conta nenhuma, pelo motor livre Vosk; na 1ª vez ele baixa o modelo de voz em português "
                            "(31 MB, precisa de internet). Depois, toque em \"Calibrar com a minha voz\".", 12, "sub"))
-        k.add_widget(texto("Frase de ativação. Recomendado: \"ei hope\" (só \"hope\" dispara também quando você "
-                           "fala \"roupa\" numa conversa)", 12, "sub"))
-        c_frase = Campo(text=db.cfg("ei_hope_frase", "ei hope"))
-        k.add_widget(c_frase)
+        ligado = db.cfg("ei_hope", "0") == "1"
+        sens_atual = db.cfg("ei_hope_sens", "0.6")
+
+        def religar():
+            # o serviço só lê a frase/chave quando liga: religa para valer na hora
+            if db.cfg("ei_hope", "0") == "1":
+                acoes.ei_hope_ligar(db.cfg("picovoice_key", ""), db.cfg("ei_hope_frase", "ei hope"), float(sens_atual))
+
+        self._campo(k, "Frase de ativação. Recomendado: \"ei hope\" (só \"hope\" dispara também quando você "
+                       "fala \"roupa\" numa conversa)", db.cfg("ei_hope_frase", "ei hope"),
+                    lambda v: (db.set_cfg("ei_hope_frase", v.lower() or "ei hope"), religar()))
         gat = acoes.ei_hope_gatilhos()
         if gat:
             k.add_widget(texto("Aprendido com a sua voz: " + ", ".join(f"\"{g}\"" for g in gat[:6]), 12, "verde"))
@@ -144,25 +219,21 @@ class TelaAjustes(Tela):
                                btn("Esquecer", lambda: (acoes.ei_hope_gatilhos([]), self.atualizar()), alt=38, tam=12,
                                    larg=90), altura=38))
         # Picovoice: opcional, para quem tiver a chave (gasta menos bateria)
-        k.add_widget(texto("Opcional: AccessKey do Picovoice (deixe vazio para usar o motor livre)", 12, "sub"))
-        c_pico = Campo(text=db.cfg("picovoice_key", ""), password=True, hint_text="vazio = motor livre (Vosk)")
-        k.add_widget(c_pico)
-        sens_atual = db.cfg("ei_hope_sens", "0.6")
-        ligado = db.cfg("ei_hope", "0") == "1"
+        self._campo(k, "Opcional: AccessKey do Picovoice (deixe vazio para usar o motor livre)",
+                    db.cfg("picovoice_key", ""), lambda v: (db.set_cfg("picovoice_key", v), religar()),
+                    password=True, dica="vazio = motor livre (Vosk)")
 
         def alterna():
-            db.set_cfg("picovoice_key", c_pico.text.strip())
-            db.set_cfg("ei_hope_frase", c_frase.text.strip().lower() or "ei hope")
             if ligado:
                 db.set_cfg("ei_hope", "0")
                 acoes.ei_hope_desligar()
             else:
                 db.set_cfg("ei_hope", "1")
-                r = acoes.ei_hope_ligar(c_pico.text.strip(), db.cfg("ei_hope_frase"), float(sens_atual))
+                r = acoes.ei_hope_ligar(db.cfg("picovoice_key", ""), db.cfg("ei_hope_frase", "ei hope"),
+                                        float(sens_atual))
                 aviso(r.get("feito") or r.get("erro", ""), 4)
-            Clock.schedule_once(lambda dt: self.atualizar(), 1.5)
-        k.add_widget(btn("Desligar o Ei Hope" if ligado else "Salvar e ligar o Ei Hope", alterna,
-                         "card2" if ligado else "pri"))
+            self.atualizar()
+        k.add_widget(btn("Desligar o Ei Hope" if ligado else "Ligar o Ei Hope", alterna, "card2" if ligado else "pri"))
         c.add_widget(k)
 
         # permissões do Android
@@ -170,23 +241,14 @@ class TelaAjustes(Tela):
         k.add_widget(texto(em("🔐") + "  Permissões do celular", 17, negrito=True))
         if not acoes.ANDROID:
             k.add_widget(texto("Aparecem aqui quando a Hope estiver instalada no celular.", 12, "sub"))
-        itens = [
-            ("Acesso a notificações", "para anotar gastos do cartão e Pix sozinha",
-             acoes.notificacoes_liberadas(), acoes.abrir_acesso_notificacoes),
-            ("Sobrepor a outros apps", "para aparecer por cima quando você diz \"Ei Hope\"",
-             acoes.pode_sobrepor(), acoes.pedir_sobreposicao),
-            ("Sem economia de bateria", "para o Android não desligar o \"Ei Hope\"",
-             acoes.bateria_liberada(), acoes.pedir_bateria),
-            ("Assistente padrão", "escolha a Hope em \"App assistente digital\" (segurar home/ligar)",
-             None, acoes.abrir_assistente_padrao),
-        ]
-        for nome, por_que, ok, abrir in itens:
-            marca = em("✔") if ok else (em("✖") if ok is False else em("👉"))
-            cor = "#35C98A" if ok else ("#FF5D6C" if ok is False else "#A79BFF")
-            k.add_widget(Item(f"[color={cor}]{marca}[/color]  {nome}", por_que, cor=C["card2"], altura=58,
-                              direita="" if ok else "abrir", cor_direita="pri2", ao_tocar=abrir))
-        if acoes.ANDROID:
-            k.add_widget(texto("Depois de liberar, volte aqui e toque em " + em("🔄") + " para conferir.", 12, "sub"))
+        self.permissoes = []  # (rótulo, função que diz se está liberada) — atualizam sozinhas
+        for nome, por_que, verificar, abrir in self.ITENS_PERMISSAO:
+            l = texto("", 15)
+            self.permissoes.append((l, nome, verificar))
+            linha_ = linha(l, btn("abrir", abrir, "card2", larg=80, alt=36, tam=13), altura=40)
+            k.add_widget(linha_)
+            k.add_widget(texto(por_que, 12, "sub"))
+        self._mostrar_permissoes()
         c.add_widget(k)
 
         # captura automática de gastos

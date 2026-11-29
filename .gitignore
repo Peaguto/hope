@@ -6,3 +6,4 @@ src/.buildozer/
 src/bin/
 hope_backup_*.json
 src/libs/
+apk_*/

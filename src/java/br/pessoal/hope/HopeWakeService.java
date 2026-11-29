@@ -229,6 +229,8 @@ public class HopeWakeService extends Service {
         }
         preparando = true;
         status("preparando", "");
+        // deixa o cérebro (IA do pop-up) já ligado, para a 1ª resposta não esperar ele iniciar
+        new Thread(() -> HopeOverlay.Cerebro.preaquecer(getApplicationContext())).start();
         final boolean usarPorcupine = !prefs(this).getString("chave", "").isEmpty();
         new Thread(() -> {
             try {
