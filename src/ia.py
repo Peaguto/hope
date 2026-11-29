@@ -428,6 +428,8 @@ Como agir:
 - Mexer em outros apps (ex.: "manda oi pro João no WhatsApp", "pausa a música"): abrir_app, depois ver_tela,
   e vá passo a passo (tocar_tela/escrever_tela), conferindo a tela que volta. Se o app estiver bloqueado ou a
   permissão desligada, explique como liberar em Ajustes. Nunca mexa em bancos ou senhas.
+- Pergunta sobre a tela ("o que tem na minha tela?"): chame ver_tela AGORA, mesmo que antes tenha dado erro
+  (o usuário pode ter acabado de ligar a permissão). Nunca diga que deu erro sem ter chamado a ferramenta.
 - Botão sem volta (enviar, pagar, excluir, ligar, comprar): pergunte antes, dizendo exatamente o que vai
   acontecer, e só toque com confirmado=true depois do sim do usuário.
 
@@ -522,6 +524,11 @@ def _conversar(texto, ao_acao, salvar, voz=False):
             except json.JSONDecodeError:
                 args = {}
             res = executar(nome, args)
+            # diagnóstico no logcat: só o nome da ferramenta e se deu certo (nunca o conteúdo/dados)
+            if isinstance(res, dict) and res.get("ok") is False:
+                print(f"[ia] ferramenta {nome}: ERRO {str(res.get('erro', ''))[:200]}")
+            else:
+                print(f"[ia] ferramenta {nome}: ok")
             if ao_acao and nome in ROTULOS:
                 ao_acao(ROTULOS[nome], res if isinstance(res, dict) else {"ok": True})
             msgs.append({"role": "tool", "tool_call_id": c.get("id", nome), "name": nome, "content": _limpa(res)})
