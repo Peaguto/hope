@@ -41,6 +41,10 @@ def revisar(ultimas=8):
     try:
         if db.cfg("aprender_auto", "1") != "1":
             return
+        import humor
+        if humor.cansada_demais():
+            print("[aprender] bateria muito baixa: hoje ela está cansada demais para aprender")
+            return
         import ia
         hist = db.historico(ultimas)
         if not any(m["papel"] == "user" and len(m["conteudo"]) > 12 for m in hist[-4:]):

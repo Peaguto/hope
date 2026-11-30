@@ -43,8 +43,10 @@ public class HopeTts {
     static final String URL_MODELO = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/"
             + "sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2";
     static final String PASTA = "supertonic";
-    static final int PASSOS_PRIMEIRO = 5;  // 1º trecho: rápido para começar a falar logo
-    static final int PASSOS_DEPOIS = 8;    // demais trechos: gerados enquanto o anterior toca
+    static final int PASSOS_PRIMEIRO = 4;  // 1º trecho: rápido para começar a falar logo
+    static final int PASSOS_DEPOIS = 6;    // demais trechos: gerados enquanto o anterior toca (sem ficar atrás da fala)
+    private static final String FIM_TEXTO = "\u0000fim";
+    private static volatile LinkedBlockingQueue<String> textos;  // frases que ainda vão chegar nesta fala
 
     public interface Ouvinte {
         void evento(String tipo, String texto);
@@ -206,8 +208,20 @@ public class HopeTts {
      * então a 2ª frase é calculada enquanto a 1ª está tocando (sem pausas entre elas).
      */
     public static void falar(String texto, int sid, float velocidade, int passos, Ouvinte ouvinte) {
+        fluxoIniciar(sid, velocidade, passos, ouvinte);
+        fluxoAdicionar(texto);
+        fluxoTerminar();
+    }
+
+    /**
+     * Fala em fluxo: as frases chegam aos poucos (a resposta da IA vindo em pedaços) e a voz começa na
+     * primeira, enquanto as próximas são geradas e as outras ainda estão chegando.
+     */
+    public static void fluxoIniciar(int sid, float velocidade, int passos, Ouvinte ouvinte) {
         cancelar = true;  // interrompe uma fala anterior
         parar();
+        final LinkedBlockingQueue<String> entrada = new LinkedBlockingQueue<>();
+        textos = entrada;
         final int id = ++contador;
         fila.execute(() -> {
             cancelar = false;
@@ -229,14 +243,25 @@ public class HopeTts {
                 // então dá para usar mais passos e a dicção fica mais limpa
                 GenerationConfig rapido = configGeracao(sid, v, passos);
                 GenerationConfig caprichado = configGeracao(sid, v, Math.max(passos, PASSOS_DEPOIS));
-                List<String> partes = trechos(HopeTexto.preparar(texto));
-                for (int i = 0; i < partes.size() && !cancelar; i++) {
-                    long a = System.currentTimeMillis();
-                    float[] amostras = tts.generateWithConfig(partes.get(i), i == 0 ? rapido : caprichado).getSamples();
-                    Log.i("HopeTts", "trecho " + (i + 1) + "/" + partes.size() + " (" + partes.get(i).length()
-                            + " letras): gerado em " + (System.currentTimeMillis() - a) + " ms, "
-                            + (amostras.length * 1000L / sr) + " ms de fala");
-                    if (!cancelar) prontos.put(amostras);
+                int n = 0;
+                long falaPronta = 0;  // quanto áudio já foi gerado (para ver se a geração acompanha a fala)
+                while (!cancelar) {
+                    String bloco = entrada.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    if (bloco == null) continue;
+                    if (FIM_TEXTO.equals(bloco)) break;
+                    List<String> partes = trechos(HopeTexto.preparar(bloco));
+                    for (int i = 0; i < partes.size() && !cancelar; i++) {
+                        long a = System.currentTimeMillis();
+                        float[] amostras = tts.generateWithConfig(partes.get(i), n == 0 ? rapido : caprichado).getSamples();
+                        long ms = amostras.length * 1000L / sr;
+                        falaPronta += ms;
+                        n++;
+                        Log.i("HopeTts", "trecho " + n + " (" + partes.get(i).length() + " letras): gerado em "
+                                + (System.currentTimeMillis() - a) + " ms, " + ms + " ms de fala; "
+                                + (System.currentTimeMillis() - t0) + " ms desde o pedido, " + falaPronta
+                                + " ms de fala prontos");
+                        if (!cancelar) prontos.put(amostras);
+                    }
                 }
             } catch (Throwable e) {
                 Log.w("HopeTts", "erro ao gerar: " + e);
@@ -244,6 +269,18 @@ public class HopeTts {
                 prontos.offer(ACABOU);
             }
         });
+    }
+
+    /** Mais uma frase para a fala em andamento. */
+    public static void fluxoAdicionar(String texto) {
+        LinkedBlockingQueue<String> e = textos;
+        if (e != null && texto != null && !texto.trim().isEmpty()) e.offer(texto);
+    }
+
+    /** Não vem mais nada: termina de falar o que falta e avisa fim_fala. */
+    public static void fluxoTerminar() {
+        LinkedBlockingQueue<String> e = textos;
+        if (e != null) e.offer(FIM_TEXTO);
     }
 
     private static void tocar(int sr, LinkedBlockingQueue<float[]> prontos, float[] acabou, String fim,

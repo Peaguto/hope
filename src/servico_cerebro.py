@@ -35,7 +35,7 @@ def pasta_dados():
     return PythonService.mService.getFilesDir().getAbsolutePath()
 
 
-def conversar(texto, voz=True, bloqueado=False):
+def conversar(texto, voz=True, bloqueado=False, ao_frase=None):
     import ia
     acoes = []
     pronto = threading.Event()
@@ -51,11 +51,13 @@ def conversar(texto, voz=True, bloqueado=False):
         pronto.set()
 
     ia._ultimo_pedido["precisa_desbloquear"] = False
-    ia.conversar(texto, ao_terminar, ao_acao, salvar=True, voz=voz, bloqueado=bloqueado)
+    ia._ultimo_pedido["falou_em_fluxo"] = False
+    ia.conversar(texto, ao_terminar, ao_acao, salvar=True, voz=voz, bloqueado=bloqueado, ao_frase=ao_frase)
     if not pronto.wait(320):
         return {"ok": False, "resposta": "", "erro": "A IA demorou demais para responder.", "acoes": acoes}
     return {"ok": not saida.get("erro"), "resposta": saida.get("resposta") or "", "erro": saida.get("erro") or "",
-            "acoes": acoes, "precisa_desbloquear": bool(ia._ultimo_pedido.get("precisa_desbloquear"))}
+            "acoes": acoes, "precisa_desbloquear": bool(ia._ultimo_pedido.get("precisa_desbloquear")),
+            "falou_em_fluxo": bool(ia._ultimo_pedido.get("falou_em_fluxo"))}
 
 
 class Atendente(socketserver.StreamRequestHandler):
@@ -83,7 +85,17 @@ class Atendente(socketserver.StreamRequestHandler):
             if not texto:
                 return self._enviar({"ok": False, "erro": "texto vazio"})
             try:
-                res = conversar(texto, bool(pedido.get("voz", True)), bool(pedido.get("bloqueado", False)))
+                ao_frase = None
+                if pedido.get("fluxo"):
+                    trava = threading.Lock()
+
+                    def ao_frase(f):
+                        # cada frase vai para o pop-up assim que fica pronta (ele já começa a falar)
+                        with trava:
+                            self._enviar({"trecho": f})
+                res = conversar(texto, bool(pedido.get("voz", True)), bool(pedido.get("bloqueado", False)),
+                                ao_frase)
+                res["fim"] = True
             except Exception as e:
                 res = {"ok": False, "resposta": "", "erro": f"Erro no cérebro: {e}", "acoes": []}
             ultimo_uso = time.time()
@@ -108,6 +120,10 @@ def main():
         import acoes  # noqa: F401
         import ia  # noqa: F401
         import aprender  # noqa: F401
+        import comandos  # noqa: F401
+        import exemplos  # noqa: F401
+        import humor  # noqa: F401
+        import dinheiro  # noqa: F401
     except Exception as e:
         print(f"[cerebro] aviso ao carregar a IA: {e}")
     import lembretes

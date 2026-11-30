@@ -212,6 +212,13 @@ class TelaAjustes(Tela):
                            "percebe padrões nos seus dados (\"padrao\"). Aqui você corrige, acrescenta ou apaga.",
                            12, "sub"))
         self._alterna(k, "Aprender sozinha depois de cada conversa", "aprender_auto")
+        import humor
+        k.add_widget(texto(em("💭") + "  Sentimentos", 15, negrito=True))
+        k.add_widget(texto("Ela tem humor e energia: fica feliz quando você é gentil, chateada quando é grossa com "
+                           "ela (e passa com o tempo), sente sua falta se você some, fica cansada com a bateria "
+                           "baixa e sonolenta de madrugada. Isso muda o tom, nunca deixa de te ajudar.", 12, "sub"))
+        k.add_widget(texto(humor.resumo_curto(), 13))
+        self._alterna(k, "Ter sentimentos", "sentimentos")
         for m in mem:
             k.add_widget(Item(m["fato"], m["tipo"], cor=C["card2"], altura=56, ao_tocar=lambda m=m: self.editar_mem(m)))
         k.add_widget(btn("+ ensinar algo", lambda: self.editar_mem(None)))
@@ -298,7 +305,7 @@ class TelaAjustes(Tela):
                                     if unicodedata.category(ch) != "Mn").split())
         if cad and _norm(cad["frase"]) == _norm(frase_atual):
             cor = "verde" if cad["qualidade"] == "boa" else "sub"
-            k.add_widget(texto(f"{em('✔')} Voz cadastrada: achei a chamada em {cad['acertos']} de 3 frases. Jeitos "
+            k.add_widget(texto(f"{em('✔')} Voz cadastrada: achei a chamada em {cad['acertos']} de {cad['total']} frases. Jeitos "
                                f"de falar que bateram com você: {cad['jeitos']}." +
                                ("" if cad["qualidade"] == "boa" else " Ficou fraco: refaça mais perto do celular."),
                                12, cor))
@@ -309,7 +316,7 @@ class TelaAjustes(Tela):
         else:
             if cad:
                 k.add_widget(texto("A frase mudou desde o último cadastro: cadastre de novo.", 12, "sub"))
-            k.add_widget(btn(em("🎙️") + "  Cadastrar minha voz (3 frases)", self.cadastrar_voz, "pri", alt=42,
+            k.add_widget(btn(em("🎙️") + "  Cadastrar minha voz (10 frases)", self.cadastrar_voz, "pri", alt=42,
                              tam=13))
         sens = acoes._prefs_wake("kws_sens", "normal")
         self._opcoes(k, "Sensibilidade do detector", sens,
@@ -727,12 +734,21 @@ class TelaAjustes(Tela):
 
     # ---------------------------------------------------------- Ei Hope: cadastro da voz
     def cadastrar_voz(self):
-        """Como o Voice Match do Google: você fala 3 frases completas começando pela chamada."""
+        """Como o Voice Match do Google, mais caprichado: 10 frases, em jeitos diferentes de falar."""
         import threading
         frase = db.cfg("ei_hope_frase", "ei hope")
         f = frase.title()
-        frases = [f"{f}, qual é a minha agenda de hoje?", f"{f}, me lembra de beber água daqui a uma hora.",
-                  f"{f}, quanto eu gastei esse mês?"]
+        # (frase, como falar): variar volume, distância e ritmo ensina o detector a te reconhecer em qualquer situação
+        frases = [(f"{f}, qual é a minha agenda de hoje?", "do seu jeito normal"),
+                  (f"{f}, me lembra de beber água daqui a uma hora.", "normal"),
+                  (f"{f}, quanto eu gastei esse mês?", "normal"),
+                  (f"{f}.", "só a chamada, normal"),
+                  (f"{f}!", "chamando um pouco mais alto, como se eu estivesse longe"),
+                  (f"{f}, abre o WhatsApp.", "mais rápido, sem pausa depois da chamada"),
+                  (f"{f}, que horas são?", "mais baixinho"),
+                  (f"{f}, toca uma música.", "com o celular em cima da mesa, a um braço de distância"),
+                  (f"{f}, marca uma reunião amanhã às dez.", "normal"),
+                  (f"{f}.", "só a chamada, bem baixinho")]
         j = Janela("Cadastrar a sua voz")
         j.auto_dismiss = False
         guia = texto("Toque em Gravar e leia a frase em voz alta, do seu jeito normal, a um palmo do celular. "
@@ -749,12 +765,13 @@ class TelaAjustes(Tela):
         estado = {"i": 0, "gravando": False, "fim": False}
         ligado = db.cfg("ei_hope", "0") == "1"
         acoes.ei_hope_pausar()  # libera o microfone
+        acoes.cadastro_novo()
 
         def mostrar():
             i = estado["i"]
-            if i < 3:
-                passo.text = f"Frase {i + 1} de 3"
-                frase_l.text = f"\u201c{frases[i]}\u201d"
+            if i < len(frases):
+                passo.text = f"Frase {i + 1} de {len(frases)} · {frases[i][1]}"
+                frase_l.text = f"\u201c{frases[i][0]}\u201d"
                 b_gravar.text = "Gravar" if not estado["gravando"] else "Ouvindo..."
 
         def medidor(dt):
@@ -767,7 +784,7 @@ class TelaAjustes(Tela):
                 barra.text = ""
 
         def gravar():
-            if estado["gravando"] or estado["i"] >= 3:
+            if estado["gravando"] or estado["i"] >= len(frases):
                 return
             estado["gravando"] = True
             status.text = "Pode falar..."
@@ -784,7 +801,7 @@ class TelaAjustes(Tela):
                         estado["i"] += 1
                     else:
                         status.text = f"[color=#FF5D6C]{msg}[/color] Tente de novo."
-                    if estado["i"] >= 3:
+                    if estado["i"] >= len(frases):
                         calibrar()
                     else:
                         mostrar()
@@ -795,7 +812,7 @@ class TelaAjustes(Tela):
             estado["fim"] = True
             passo.text = ""
             frase_l.text = "Aprendendo a sua voz..."
-            status.text = "Isso leva uns segundos (na 1ª vez baixa 45 MB)."
+            status.text = "Isso leva até 1 a 2 minutos com 10 frases (na 1ª vez baixa 45 MB)."
             b_gravar.disabled = True
 
             def rodar():
@@ -807,10 +824,10 @@ class TelaAjustes(Tela):
                     if r and r[0] == "ok":
                         qual, acertos, jeitos = (list(r[1:]) + ["", "", ""])[:3]
                         frase_l.text = f"{em('✔')} Pronto!" if qual == "boa" else "Ficou fraco"
-                        status.text = (f"Achei a chamada em {acertos} de 3 frases. Jeitos de falar que bateram com "
+                        status.text = (f"Achei a chamada em {acertos} de {len(frases)} frases. Jeitos de falar que bateram com "
                                        f"você: {jeitos}. A sua voz foi cadastrada: só você vai acordar a Hope."
                                        if qual == "boa" else
-                                       f"Só achei a chamada em {acertos} de 3 frases. Funciona, mas é melhor refazer "
+                                       f"Só achei a chamada em {acertos} de {len(frases)} frases. Funciona, mas é melhor refazer "
                                        "mais perto do celular, falando a chamada bem no começo.")
                     else:
                         frase_l.text = "Não deu certo"
@@ -833,6 +850,7 @@ class TelaAjustes(Tela):
         def tocar_gravar():
             if b_gravar.text == "Refazer":
                 status.text = ""
+                acoes.cadastro_novo()
                 b_gravar.text = "Gravar"
                 mostrar()
                 return

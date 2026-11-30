@@ -608,13 +608,38 @@ public class HopeOverlay {
                 }
             }
         }).start();
+        // fala em fluxo: cada frase que chega do cérebro já vai para a voz (as próximas são geradas enquanto ela fala)
+        final boolean[] comecou = {false};
+        final StringBuilder dito = new StringBuilder();
         new Thread(() -> {
             String txt;
             boolean erro = false;
             StringBuilder chips = new StringBuilder();
             long inicio = System.currentTimeMillis();
             try {
-                JSONObject r = Cerebro.conversar(ctx, t);
+                JSONObject r = Cerebro.conversarFluxo(ctx, t, trecho -> main.post(() -> {
+                    if (!ativo) return;
+                    if (!comecou[0]) {
+                        comecou[0] = true;
+                        pronto[0] = true;
+                        android.util.Log.i("HopeOverlay", "1ª frase em " + (System.currentTimeMillis() - inicio) + " ms");
+                        if (resposta != null) {
+                            resposta.setTextColor(TEXTO);
+                            resposta.setText("");
+                        }
+                        if (status != null) status.setText("");
+                        definirEstado("falando");
+                        HopeVoz.fluxoIniciar(prefs.getString("voz", "supertonic:4"), prefs.getFloat("vel", 1f),
+                                prefs.getFloat("tom", 1f));
+                    }
+                    dito.append(trecho).append(' ');
+                    if (resposta != null) resposta.setText(dito.toString().trim());
+                    if (legenda != null && prefs.getBoolean("legenda", true)) {
+                        legenda.setTextColor(TEXTO);
+                        legenda.setText(dito.toString().trim());
+                    }
+                    HopeVoz.fluxoAdicionar(trecho);
+                }));
                 pronto[0] = true;
                 android.util.Log.i("HopeOverlay", "IA respondeu em " + (System.currentTimeMillis() - inicio) + " ms");
                 txt = r.optString("resposta", "");
@@ -642,7 +667,13 @@ public class HopeOverlay {
             final boolean fErro = erro;
             main.post(() -> {
                 if (acoes != null) acoes.setText(fChips);
-                responder(fTxt, fErro);
+                if (comecou[0]) {
+                    // já está falando em fluxo: só mostra o texto final e avisa que não vem mais nada
+                    if (resposta != null && !fTxt.isEmpty()) resposta.setText(fTxt);
+                    HopeVoz.fluxoTerminar();
+                } else {
+                    responder(fTxt, fErro);
+                }
             });
         }).start();
     }
@@ -804,6 +835,29 @@ public class HopeOverlay {
 
         static JSONObject conversar(Context c, String texto) throws Exception {
             return conversar(c, texto, false);
+        }
+
+        /** Conversa recebendo a resposta frase por frase (aoTrecho) antes do resultado final. */
+        static JSONObject conversarFluxo(Context c, String texto, java.util.function.Consumer<String> aoTrecho)
+                throws Exception {
+            JSONObject info = garantir(c);
+            JSONObject p = new JSONObject().put("tipo", "conversar").put("texto", texto).put("voz", true)
+                    .put("fluxo", true).put("token", info.getString("token"));
+            try (Socket s = new Socket()) {
+                s.connect(new InetSocketAddress("127.0.0.1", info.getInt("porta")), 2000);
+                s.setSoTimeout(330000);
+                OutputStream out = s.getOutputStream();
+                out.write((p.toString() + "\n").getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+                String linha;
+                while ((linha = in.readLine()) != null) {
+                    JSONObject j = new JSONObject(linha);
+                    if (j.has("trecho")) aoTrecho.accept(j.optString("trecho"));
+                    else return j;
+                }
+                throw new java.io.IOException("cérebro não respondeu");
+            }
         }
 
         /** bloqueado = celular bloqueado: a IA só usa o que é dela e pede desbloqueio para o resto. */

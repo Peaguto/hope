@@ -170,6 +170,9 @@ def receber(pacote, titulo, texto, quando=None):
     if db._q("SELECT 1 FROM capturas WHERE hash=? AND quando>=?", (chave, lim)):
         return None
     status = "registrado" if modo() == "auto" else "pendente"
+    # a mesma compra avisada por dois apps (Carteira do Google + banco): é uma só
+    if duplicada(pacote, t, quando):
+        status = "duplicado"
     tid = None
     if status == "registrado":
         tid = db.registrar_transacao(t["tipo"], t["valor"], t["categoria"], t["descricao"], t["data"])
@@ -182,6 +185,53 @@ def receber(pacote, titulo, texto, quando=None):
 
 FILA = "hope_notificacoes.jsonl"          # escrita pelo HopeNotificationListener.java
 ARQ_PACOTES = "hope_pacotes.txt"          # quais apps o leitor nativo deve guardar
+
+
+def _palavras(s):
+    s = re.sub(r"[^a-zà-ú0-9 ]", " ", (s or "").lower())
+    return {p for p in s.split() if len(p) >= 4 and p not in ("compra", "pagamento", "cartao", "cartão", "debito",
+                                                               "débito", "credito", "crédito", "final", "aprovada")}
+
+
+def duplicada(pacote, t, quando):
+    """Já anotei esse mesmo gasto vindo de OUTRO app? Mesmo tipo e valor em até 30 min, ou até 3 h se o nome
+    da loja bate (alguns bancos avisam o débito bem depois). Devolve a captura original ou None."""
+    ini = (quando - timedelta(hours=3)).isoformat(timespec="seconds")
+    fim = (quando + timedelta(minutes=5)).isoformat(timespec="seconds")
+    candidatas = db._q("SELECT * FROM capturas WHERE tipo=? AND abs(valor-?)<0.01 AND quando BETWEEN ? AND ? "
+                       "AND status IN ('registrado','pendente') AND pacote<>?",
+                       (t["tipo"], t["valor"], ini, fim, pacote or ""))
+    nomes = _palavras(t.get("descricao", ""))
+    for c in candidatas:
+        try:
+            minutos = abs((quando - datetime.fromisoformat(c["quando"])).total_seconds()) / 60
+        except ValueError:
+            continue
+        if minutos <= 30 or (nomes & _palavras(c["descricao"] + " " + (c["texto"] or ""))):
+            return c
+    return None
+
+
+def duplicados_existentes(dias=30):
+    """Pares que já entraram em dobro (de antes desta checagem): mesmo valor e tipo, apps diferentes, até 3 h."""
+    ini = (datetime.now() - timedelta(days=dias)).isoformat(timespec="seconds")
+    cs = db._q("SELECT * FROM capturas WHERE status='registrado' AND quando>=? ORDER BY quando", (ini,))
+    pares = []
+    usados = set()
+    for i, a in enumerate(cs):
+        for b in cs[i + 1:]:
+            if a["id"] in usados or b["id"] in usados or a["pacote"] == b["pacote"]:
+                continue
+            if a["tipo"] != b["tipo"] or abs(a["valor"] - b["valor"]) >= 0.01:
+                continue
+            try:
+                minutos = (datetime.fromisoformat(b["quando"]) - datetime.fromisoformat(a["quando"])).total_seconds() / 60
+            except ValueError:
+                continue
+            if minutos <= 30 or (minutos <= 180 and _palavras(a["descricao"]) & _palavras(b["descricao"])):
+                pares.append((a, b))
+                usados.update((a["id"], b["id"]))
+    return pares
 
 
 def escrever_pacotes(pasta):

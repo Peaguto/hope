@@ -709,17 +709,25 @@ public final class HopeOuvido {
         try {
             progresso = "preparando";
             preparar(c, m -> progresso = m);
-            float[][] g = new float[3][];
-            for (int i = 0; i < 3; i++) g[i] = lerGravacao(c, i + 1);
+            int total = quantasGravacoes(c);
+            if (total < 3) return "erro|Grave pelo menos 3 frases.";
+            float[][] g = new float[total][];
+            for (int i = 0; i < total; i++) g[i] = lerGravacao(c, i + 1);
+            int minimo = (int) Math.ceil(total * 0.6);   // a variante tem que achar a chamada em 60% das frases
             List<String> vs = variantes(frase);
             Map<String, float[]> notasV = new LinkedHashMap<>();
             int feitos = 0;
             for (String v : vs) {
-                float[] m = new float[3];
-                for (int i = 0; i < 3; i++) m[i] = quantoBate(g[i], v);
+                float[] m = new float[total];
+                boolean alguma = false;
+                for (int i = 0; i < Math.min(3, total); i++) {
+                    m[i] = quantoBate(g[i], v);
+                    alguma |= m[i] > 0;
+                }
+                if (alguma) for (int i = 3; i < total; i++) m[i] = quantoBate(g[i], v);
                 notasV.put(v, m);
                 progresso = "testando os jeitos de falar (" + (++feitos) + " de " + vs.size() + ")";
-                Log.i("HopeOuvido", "calibragem " + v + ": " + m[0] + " " + m[1] + " " + m[2]);
+                Log.i("HopeOuvido", "calibragem " + v + ": " + java.util.Arrays.toString(m));
             }
             // fica com as variantes que acharam a chamada em pelo menos 2 das 3 frases
             JSONObject escolhidas = new JSONObject();
@@ -736,8 +744,8 @@ public final class HopeOuvido {
                         menor = Math.min(menor, x);
                     }
                 }
-                if (det >= 2 && escolhidas.length() < 4) {
-                    escolhidas.put(e.getKey(), Math.max(0.08f, menor * 0.8f));
+                if (det >= minimo && escolhidas.length() < 4) {
+                    escolhidas.put(e.getKey(), Math.max(0.08f, percentil(m, 0.2f) * 0.85f));
                     acertos = Math.max(acertos, det);
                 }
             }
@@ -748,11 +756,11 @@ public final class HopeOuvido {
                 int f2 = 0;
                 Map<String, float[]> notasN = new LinkedHashMap<>();
                 for (String v : nomes) {
-                    float[] m = new float[3];
-                    for (int i = 0; i < 3; i++) m[i] = quantoBate(g[i], v);
+                    float[] m = new float[total];
+                    for (int i = 0; i < total; i++) m[i] = quantoBate(g[i], v);
                     notasN.put(v, m);
                     progresso = "testando só o nome (" + (++f2) + " de " + nomes.size() + ")";
-                    Log.i("HopeOuvido", "calibragem (só nome) " + v + ": " + m[0] + " " + m[1] + " " + m[2]);
+                    Log.i("HopeOuvido", "calibragem (só nome) " + v + ": " + java.util.Arrays.toString(m));
                 }
                 List<Map.Entry<String, float[]>> ordemN = new ArrayList<>(notasN.entrySet());
                 ordemN.sort((a, b) -> Float.compare(soma(b.getValue()), soma(a.getValue())));
@@ -765,8 +773,8 @@ public final class HopeOuvido {
                             menor = Math.min(menor, x);
                         }
                     }
-                    if (det >= 2 && escolhidas.length() < 2 && menor >= 0.2f) {
-                        escolhidas.put(e.getKey(), Math.max(0.25f, menor * 0.85f));
+                    if (det >= minimo && escolhidas.length() < 2 && menor >= 0.2f) {
+                        escolhidas.put(e.getKey(), Math.max(0.25f, percentil(e.getValue(), 0.2f) * 0.85f));
                         acertos = Math.max(acertos, det);
                     }
                 }
@@ -791,25 +799,26 @@ public final class HopeOuvido {
             // impressão da voz: média das 3 frases inteiras; limiar a partir de trechos de 2 s
             progresso = "aprendendo o som da sua voz";
             float[] media = null;
-            float[][] es = new float[3][];
-            for (int i = 0; i < 3; i++) {
+            float[][] es = new float[total][];
+            for (int i = 0; i < total; i++) {
                 es[i] = embedding(g[i], 0, g[i].length);
                 if (media == null) media = new float[es[i].length];
                 for (int j = 0; j < media.length; j++) media[j] += es[i][j];
             }
             normaliza(media);
-            float menorSim = 1f;
+            float[] sims = new float[total];
             String uma = linhasDe(escolhidas);
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < total; i++) {
                 int fim = detectar(g[i], uma);
                 if (fim < 0) fim = Math.min(g[i].length, SR * 2);
                 float s = cos(embedding(g[i], fim - SR * 2, fim), media);
-                menorSim = Math.min(menorSim, s);
+                sims[i] = s;
             }
-            float limVoz = clamp(menorSim - 0.15f, 0.25f, 0.6f);
+            // com muitas frases, ignora a pior (pode ter sido barulho): usa o 10º percentil
+            float limVoz = clamp(percentilTodos(sims, total >= 6 ? 0.1f : 0f) - 0.15f, 0.25f, 0.6f);
             salvarVetor(new File(pastaVoz(c), "impressao.bin"), media);
             JSONObject cal = new JSONObject().put("frase", normalizar(frase)).put("variantes", escolhidas)
-                    .put("limiar_voz", limVoz).put("qualidade", qualidade).put("acertos", acertos)
+                    .put("limiar_voz", limVoz).put("qualidade", qualidade).put("acertos", acertos).put("total", total)
                     .put("quando", System.currentTimeMillis());
             try (OutputStream o = new FileOutputStream(arqCalibragem(c))) {
                 o.write(cal.toString().getBytes(StandardCharsets.UTF_8));
@@ -821,12 +830,39 @@ public final class HopeOuvido {
                 if (jeitos.length() > 0) jeitos.append(", ");
                 jeitos.append('"').append(it.next().toLowerCase(Locale.ROOT)).append('"');
             }
-            return "ok|" + qualidade + "|" + acertos + "|" + jeitos;
+            return "ok|" + qualidade + "|" + acertos + "|" + jeitos + "|" + total;
         } catch (Throwable e) {
             progresso = "";
             Log.w("HopeOuvido", "calibragem falhou", e);
             return "erro|" + (e.getMessage() == null ? e.toString() : e.getMessage());
         }
+    }
+
+    /** Quantas gravações seguidas existem (frase1, frase2...). */
+    static int quantasGravacoes(Context c) {
+        int n = 0;
+        while (n < 12 && arqGravacao(c, n + 1).exists()) n++;
+        return n;
+    }
+
+    /** Começa um cadastro novo: apaga as gravações antigas (a calibragem antiga continua até a nova ficar pronta). */
+    public static void novoCadastro(Context c) {
+        for (int i = 1; i <= 12; i++) arqGravacao(c, i).delete();
+    }
+
+    /** Percentil p dos valores > 0 (as frases em que a chamada foi achada). */
+    static float percentil(float[] m, float p) {
+        List<Float> l = new ArrayList<>();
+        for (float x : m) if (x > 0) l.add(x);
+        if (l.isEmpty()) return 0f;
+        java.util.Collections.sort(l);
+        return l.get(Math.min(l.size() - 1, (int) Math.floor(p * l.size())));
+    }
+
+    static float percentilTodos(float[] m, float p) {
+        float[] c = m.clone();
+        java.util.Arrays.sort(c);
+        return c[Math.min(c.length - 1, (int) Math.floor(p * c.length))];
     }
 
     private static float soma(float[] m) {
@@ -857,7 +893,8 @@ public final class HopeOuvido {
             }
         }
         return cal.optString("frase").toLowerCase(Locale.ROOT) + "|" + cal.optString("qualidade") + "|"
-                + cal.optInt("acertos") + "|" + j + "|" + String.format(Locale.ROOT, "%.2f", cal.optDouble("limiar_voz"));
+                + cal.optInt("acertos") + "|" + j + "|" + String.format(Locale.ROOT, "%.2f", cal.optDouble("limiar_voz"))
+                + "|" + cal.optInt("total", 3);
     }
 
     /** Apaga o cadastro (gravações, impressão e calibragem). */

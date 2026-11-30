@@ -29,6 +29,9 @@ def main():
     db.abrir(pasta)
 
     def avisar(r):
+        if r.get("status") == "duplicado":
+            print("[captura] mesma compra avisada por outro app: não anotei de novo")
+            return
         if db.cfg("captura_avisar", "1") == "1":
             titulo, texto = captura.frase_aviso(r)
             Avisos.notificar(servico, titulo, texto)

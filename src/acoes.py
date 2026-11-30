@@ -639,8 +639,9 @@ def cadastro_resumo():
         r = str(_ouvido().resumoCadastro(_ctx()) or "")
         if not r:
             return None
-        p = (r.split("|") + [""] * 5)[:5]
-        return {"frase": p[0], "qualidade": p[1], "acertos": p[2], "jeitos": p[3], "limiar_voz": p[4]}
+        p = (r.split("|") + [""] * 6)[:6]
+        return {"frase": p[0], "qualidade": p[1], "acertos": p[2], "jeitos": p[3], "limiar_voz": p[4],
+                "total": p[5] or "3"}
     except Exception:
         return None
 
@@ -652,6 +653,15 @@ def _prefs_wake(chave, padrao=""):
         return str(_ctx().getSharedPreferences("hope_wake", 0).getString(chave, padrao))
     except Exception:
         return padrao
+
+
+def cadastro_novo():
+    """Apaga as gravações antigas antes de um cadastro novo."""
+    if ANDROID:
+        try:
+            _ouvido().novoCadastro(_ctx())
+        except Exception:
+            pass
 
 
 def cadastro_apagar():

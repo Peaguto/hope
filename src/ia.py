@@ -144,6 +144,109 @@ def _req(caminho, corpo=None, timeout=90):
         raise ErroRede(f"Sem conexão com a NVIDIA: {e.reason}")
 
 
+def _req_fluxo(corpo, ao_texto, timeout=90):
+    """Como _req, mas com a resposta chegando em pedaços (stream). ao_texto(pedaço) a cada trecho de texto.
+    Devolve no mesmo formato de _req (choices[0].message com content e tool_calls)."""
+    if not chave():
+        raise ErroIA("Falta a chave da API da NVIDIA. Coloque em Ajustes.")
+    corpo = dict(corpo, stream=True)
+    r = urllib.request.Request(URL_BASE + "/chat/completions", data=json.dumps(corpo).encode(), method="POST",
+                               headers={"Authorization": "Bearer " + chave(), "Content-Type": "application/json",
+                                        "Accept": "text/event-stream"})
+    texto, chamadas, uso = [], {}, {}
+    pensando = None  # dentro de <think>...</think>: não fala
+    try:
+        with urllib.request.urlopen(r, timeout=timeout, context=_SSL) as resp:
+            for bruto in resp:
+                linha = bruto.decode("utf-8", errors="replace").strip()
+                if not linha.startswith("data:"):
+                    continue
+                dado = linha[5:].strip()
+                if dado == "[DONE]":
+                    break
+                try:
+                    j = json.loads(dado)
+                except ValueError:
+                    continue
+                uso = j.get("usage") or uso
+                for ch in j.get("choices") or []:
+                    d = ch.get("delta") or {}
+                    for tc in d.get("tool_calls") or []:
+                        k = tc.get("index", 0)
+                        c = chamadas.setdefault(k, {"id": "", "type": "function",
+                                                    "function": {"name": "", "arguments": ""}})
+                        if tc.get("id"):
+                            c["id"] = tc["id"]
+                        f = tc.get("function") or {}
+                        c["function"]["name"] += f.get("name") or ""
+                        c["function"]["arguments"] += f.get("arguments") or ""
+                    pedaco = d.get("content") or ""
+                    if not pedaco:
+                        continue
+                    texto.append(pedaco)
+                    junto = "".join(texto)
+                    if pensando is None and junto.lstrip().startswith("<think>"):
+                        pensando = True
+                    if pensando:
+                        if "</think>" in junto:
+                            pensando = False
+                            depois = junto.split("</think>", 1)[1]
+                            if depois:
+                                ao_texto(depois)
+                        continue
+                    pensando = False
+                    if not chamadas:
+                        ao_texto(pedaco)
+    except urllib.error.HTTPError as e:
+        if e.code in (404, 410):
+            raise ErroModelo(f"O modelo {corpo.get('model')} não está mais disponível na NVIDIA ({e.code}).")
+        if e.code == 429 or e.code >= 500:
+            raise ErroRede(f"A NVIDIA está com problema agora ({e.code}).")
+        raise ErroIA(f"Erro {e.code} da API: {e.read().decode(errors='replace')[:300]}")
+    except (TimeoutError, socket.timeout):
+        raise ErroRede("A NVIDIA demorou demais para responder.")
+    except urllib.error.URLError as e:
+        raise ErroRede(f"Sem conexão com a NVIDIA: {e.reason}")
+    msg = {"content": "".join(texto)}
+    if chamadas:
+        msg["tool_calls"] = [chamadas[k] for k in sorted(chamadas)]
+    return {"choices": [{"message": msg}], "usage": uso}
+
+
+class Frases:
+    """Junta os pedaços que chegam e entrega frases inteiras (a voz começa na 1ª sem esperar o resto)."""
+
+    def __init__(self, ao_frase):
+        self.ao_frase = ao_frase
+        self.buf = ""
+        self.ditas = 0
+
+    def __call__(self, pedaco):
+        self.buf += pedaco
+        while True:
+            m = re.search(r"[.!?…:;]+[\s\n]+|\n+", self.buf)
+            minimo = 12 if self.ditas else 6
+            if not m or m.end() < minimo:
+                # 1ª frase muito comprida sem ponto: solta na vírgula para começar a falar logo
+                if not self.ditas and len(self.buf) > 90 and ", " in self.buf[40:]:
+                    i = self.buf.index(", ", 40) + 2
+                    self._solta(self.buf[:i])
+                    continue
+                return
+            self._solta(self.buf[:m.end()])
+
+    def _solta(self, frase):
+        self.buf = self.buf[len(frase):]
+        frase = re.sub(r"[*_#`>]", "", frase).strip()
+        if frase:
+            self.ditas += 1
+            self.ao_frase(frase)
+
+    def fim(self):
+        if self.buf.strip():
+            self._solta(self.buf)
+
+
 def listar_modelos():
     r = _req("/models", timeout=30)
     return sorted(m["id"] for m in r.get("data", []))
@@ -246,6 +349,18 @@ FERRAMENTAS = [
     _f("criar_evento", "Cria um compromisso na agenda.", {"titulo": S, "data": DATA, "hora_ini": HORA,
        "hora_fim": HORA, "local": S, "notas": S}, ["titulo", "data"]),
     _f("ver_agenda", "Compromissos entre duas datas.", {"de": DATA, "ate": DATA}, ["de", "ate"]),
+    _f("criar_eventos_repetidos", "Cria o MESMO compromisso em vários dias de uma vez (ex.: trabalho 07:00-12:00 de "
+       "segunda a sexta até o fim do mês). dias: 'uteis', 'todos', 'fim_de_semana' ou lista 'seg,qua,sex'. Não "
+       "duplica o que já existe.", {"titulo": S, "hora_ini": HORA, "hora_fim": HORA, "dias": S, "de": DATA,
+                                   "ate": DATA, "local": S}, ["titulo", "de", "ate"]),
+    _f("copiar_dia", "Copia TODOS os compromissos de um dia (origem) para os dias do intervalo (ex.: repetir a "
+       "agenda do dia 30 nos próximos dias úteis). Não duplica.", {"origem": DATA, "de": DATA, "ate": DATA,
+                                                                  "dias": S}, ["origem", "de", "ate"]),
+    _f("apagar_eventos", "Apaga vários compromissos de um intervalo de datas (opcional: só os com esse título).",
+       {"de": DATA, "ate": DATA, "titulo": S}, ["de", "ate"]),
+    _f("registrar_divida", "Registra uma dívida/empréstimo a pagar numa data (vira conta a pagar). Use isto, não "
+       "registrar_transacao, quando for dívida.", {"valor": N, "vencimento": DATA, "descricao": S, "credor": S},
+       ["valor", "vencimento"]),
     _f("apagar_evento", "Apaga um compromisso.", {"id": I}, ["id"]),
     # finanças
     _f("registrar_transacao", "Registra um gasto (saida) ou ganho (entrada). pago=false vira conta a pagar.",
@@ -261,6 +376,9 @@ FERRAMENTAS = [
     _f("assinaturas", "Gastos que se repetem todo mês (assinaturas, mensalidades), com valor e próxima cobrança."),
     _f("capturas_recentes", "Gastos e Pix capturados automaticamente das notificações do banco/Carteira do Google "
        "(status registrado, pendente ou ignorado)."),
+    _f("duplicados_financas", "Lançamentos que entraram em DOBRO (a mesma compra avisada pelo cartão/Carteira e pelo "
+       "banco). Para cada par, desfaça a captura repetida com desfazer_captura."),
+    _f("desfazer_captura", "Desfaz uma captura automática (tira o lançamento do financeiro).", {"id": I}, ["id"]),
     _f("aprovar_captura", "Confirma uma captura pendente, opcionalmente mudando categoria e descrição.",
        {"id": I, "categoria": S, "descricao": S}, ["id"]),
     _f("definir_orcamento", "Define o limite mensal de gasto de uma categoria (0 remove).",
@@ -421,6 +539,10 @@ EXECUTORES = {
     "apagar_tarefa": lambda id: (db.apagar_tarefa(id), {"ok": True})[1],
     "criar_evento": lambda **a: {"ok": True, "id": db.criar_evento(**a)},
     "ver_agenda": lambda de, ate: db.eventos_entre(de, ate),
+    "criar_eventos_repetidos": lambda **a: __import__("comandos").criar_eventos_repetidos(**a),
+    "copiar_dia": lambda **a: __import__("comandos").copiar_dia(**a),
+    "apagar_eventos": lambda **a: __import__("comandos").apagar_eventos(**a),
+    "registrar_divida": lambda **a: __import__("comandos").registrar_divida(**a),
     "apagar_evento": lambda id: (db.apagar_evento(id), {"ok": True})[1],
     "registrar_transacao": lambda **a: _registrar(**a),
     "assinaturas": lambda: __import__("dinheiro").assinaturas(),
@@ -430,6 +552,9 @@ EXECUTORES = {
     "apagar_transacao": lambda id: (db.apagar_transacao(id), {"ok": True})[1],
     "marcar_conta_paga": lambda id: _paga(id),
     "capturas_recentes": lambda: captura.recentes(30),
+    "duplicados_financas": lambda: [{"manter": a["descricao"], "apagar_captura_id": b["id"], "valor": b["valor"],
+                                     "quando": [a["quando"], b["quando"]]} for a, b in captura.duplicados_existentes()],
+    "desfazer_captura": lambda id: (captura.ignorar(id), {"ok": True})[1],
     "aprovar_captura": lambda id, categoria=None, descricao=None: (captura.aprovar(id, categoria, descricao),
                                                                    {"ok": True})[1],
     "definir_orcamento": lambda categoria, limite: (db.definir_orcamento(categoria, limite), {"ok": True})[1],
@@ -486,7 +611,8 @@ ROTULOS = {"lembrar": "aprendi algo sobre você", "criar_tarefa": "tarefa criada
            "marcar_conta_paga": "conta paga", "editar_tarefa": "tarefa editada", "apagar_evento": "compromisso apagado",
            "apagar_transacao": "transação apagada", "volume": "volume", "abrir_mapa": "mapa",
            "abrir_link": "link", "pesquisar_web": "pesquisa", "abrir_config": "configurações",
-           "compartilhar": "compartilhar", "midia": "música", "salvar_lugar": "lugar salvo",
+           "compartilhar": "compartilhar", "midia": "música", "criar_eventos_repetidos": "compromissos criados",
+           "copiar_dia": "agenda copiada", "apagar_eventos": "compromissos apagados", "registrar_divida": "dívida anotada", "salvar_lugar": "lugar salvo",
            "lembrete_lugar": "lembrete por lugar", "tocar_tela": "toquei na tela", "escrever_tela": "escrevi na tela",
            "rolar_tela": "rolei a tela", "botao_sistema": "botão do sistema", "ver_tela": "li a tela"}
 
@@ -520,16 +646,24 @@ def _sistema():
         "capturas_pendentes": len(captura.pendentes()),
     }
     personalidade = db.cfg("personalidade", "") or \
-        "calorosa, direta e bem-humorada, como uma amiga muito organizada"
+        ("sincera, direta e sucinta, com opinião própria e senso de humor, como uma amiga de verdade que fala "
+         "o que pensa")
     return f"""Você é a Hope, assistente pessoal de {nome or 'seu usuário'}. Fale sempre em português do Brasil.
 Personalidade: {personalidade}.
 Agora: {DIAS[agora.weekday()]}, {agora:%d/%m/%Y %H:%M} (datas em ISO: {agora:%Y-%m-%d}).
 
 Como agir:
-- Respostas curtas e naturais (2 a 4 frases), como fala; listas só quando ajudarem. Sem markdown pesado.
+- Seja SINCERA e SUCINTA: 1 a 3 frases, direto ao ponto, como fala. Diga o que você realmente pensa, inclusive
+  discordar ou dizer que a ideia é ruim. NADA de puxar saco: sem elogios vazios, sem "ótima pergunta", sem
+  "sinto muito" exagerado, sem frases de autoajuda. Linguagem informal; palavrão e gíria são liberados quando
+  combinarem com a conversa (o usuário prefere assim). Listas só quando ajudarem. Sem markdown.
+- Para agenda que se repete use criar_eventos_repetidos ou copiar_dia (nunca crie dia por dia); para apagar vários
+  use apagar_eventos; para dívida use registrar_divida.
 - Quando o pedido for uma ação (criar, marcar, registrar, abrir, despertar...), USE AS FERRAMENTAS e depois confirme em uma frase.
 - Converta datas relativas ("amanhã", "sexta", "dia 5") para AAAA-MM-DD sozinha.
 - Se registrar_transacao voltar com "alertas", avise o usuário em uma frase.
+- Finanças: a mesma compra pode chegar 2 vezes (Carteira do Google + banco). Se o usuário falar de duplicado, use
+  duplicados_financas e desfaça a repetida.
 - Gasto citado de passagem ("gastei 30 no almoço") = registrar_transacao saida, categoria certa.
 - Quando o usuário te CORRIGIR ("não faz assim", "já falei que..."), chame lembrar com tipo "regra",
   escrito como instrução para você, e siga dali em diante.
@@ -569,14 +703,31 @@ def _limpa(obj, limite=6000):
 
 
 # ---------------------------------------------------------------- conversa
-def conversar(texto, ao_terminar, ao_acao=None, salvar=True, voz=False, bloqueado=False):
+def conversar(texto, ao_terminar, ao_acao=None, salvar=True, voz=False, bloqueado=False, ao_frase=None):
     """Roda em thread. ao_terminar(resposta|None, erro|None); ao_acao(rotulo, resultado) a cada ferramenta."""
     def rodar():
         try:
+            import comandos
+            rapido = comandos.tentar(texto)
+            if rapido:
+                # comando comum resolvido na hora, sem IA (instantâneo e sem chance de "fiz sem fazer")
+                resposta, rotulo = rapido
+                print(f"[ia] atalho sem IA: {rotulo}")
+                if salvar:
+                    db.salvar_msg("user", texto)
+                    db.salvar_msg("assistant", resposta)
+                try:
+                    db.registrar_passo(texto, "atalho", True, rotulo)
+                except Exception:
+                    pass
+                if ao_acao:
+                    ao_acao(rotulo, {"ok": True})
+                ao_terminar(resposta, None)
+                return
             if db.cfg("ia_modo", "nuvem") == "local" and acoes.ia_local_instalada():
                 resposta = _conversar_local(texto, ao_acao, salvar, voz)
             else:
-                resposta = _conversar(texto, ao_acao, salvar, voz, bloqueado)
+                resposta = _conversar(texto, ao_acao, salvar, voz, bloqueado, ao_frase)
             ao_terminar(resposta, None)
             if salvar:
                 # revisa a conversa em segundo plano e guarda o que der para aprender
@@ -618,7 +769,18 @@ PEDE_APP = re.compile(r"\b(manda|mande|envia|envie|abre|abra|abrir|toca|toque|cl
 # a resposta diz que fez/viu algo no celular? (se nenhuma ferramenta rodou, é invenção do modelo)
 AFIRMA_ACAO = re.compile(r"\b(abri|abriu|abrindo|t[oô] vendo|t[aá] vendo|estou vendo|vendo a tela|vejo|toquei|"
                          r"tocou|cliquei|mandei|mandou|enviei|enviou|escrevi|escreveu|liguei|pesquisei|"
-                         r"est[aá] aberto|t[aá] aberto|na aba|aparece na tela)\b", re.I)
+                         r"est[aá] aberto|t[aá] aberto|na aba|aparece na tela|feito|anotei|anotado|registrei|"
+                         r"registrado|criei|criado|marquei|marcado|apaguei|apagado|removi|removido|atualizei|"
+                         r"adicionei|agendei|agendado|coloquei|salvei|salvo|alterei|corrigi|corrigido|"
+                         r"cancelei|cancelado|lancei|lançado)\b", re.I)
+# pedido de AÇÃO (mexer nos dados): vai direto para o modelo forte, que erra bem menos
+PEDE_ACAO = re.compile(r"\b(anot|marc|agend|regist|cri[ae]|apag|remov|exclu|delet|mud|corrig|alter|cancel|lembr|"
+                       r"coloc|adicion|bot[ae]|gastei|paguei|recebi|comprei|d[ií]vida|empr[eé]st|transfer|lan[cç]|"
+                       r"repet|copi|todo dia|todos os dias|semana|tarefa|compromisso|agenda|meta|h[aá]bito|"
+                       r"or[cç]amento|nota)\w*", re.I)
+AVISO_VAZIA = ("[Aviso do app, não do usuário: sua resposta veio VAZIA. Faça o que o usuário pediu usando as "
+               "ferramentas (criar, apagar, registrar...) e depois responda em uma frase dizendo exatamente o que fez. "
+               "Se faltar informação, pergunte.]")
 AVISO_INVENTOU = ("[Aviso do app, não do usuário: você disse que fez ou viu algo no celular, mas NÃO chamou "
                   "nenhuma ferramenta, então isso não aconteceu. Faça de verdade agora chamando as ferramentas "
                   "(abrir_app, mensagem, ver_tela, tocar_tela...). Se não der, diga com sinceridade que não fez.]")
@@ -653,11 +815,27 @@ def _descreve_passo(nome, args):
             "buscar_contato": f"procurando {a.get('nome', '')} nos contatos"}.get(nome, ROTULOS.get(nome, nome))
 
 
-def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False):
+def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False, ao_frase=None):
     _ultimo_pedido["texto"] = texto
     _ultimo_pedido["turno"] += 1
-    msgs = [{"role": "system", "content": _sistema() + (MODO_VOZ if voz else "") +
-             (MODO_BLOQUEADO if bloqueado else "")}]
+    import exemplos
+    try:
+        if exemplos.corrigido(texto, _ultimo_pedido.get("exemplo_id")):
+            print("[ia] o usuário corrigiu o último pedido: exemplo marcado como ruim")
+        _ultimo_pedido["exemplo_id"] = None
+        dicas = exemplos.para_instrucoes(texto)
+    except Exception as e:
+        print(f"[ia] exemplos: {e}")
+        dicas = ""
+    import humor
+    try:
+        humor.ouvir(texto)
+        sentir = humor.descricao()
+    except Exception as e:
+        print(f"[ia] humor: {e}")
+        sentir = ""
+    msgs = [{"role": "system", "content": _sistema() + sentir + (MODO_VOZ if voz else "") +
+             (MODO_BLOQUEADO if bloqueado else "") + dicas}]
     for m in db.historico(int(db.cfg("memoria_curta", "10") or 10)):
         c = m["conteudo"]
         msgs.append({"role": m["papel"], "content": c if len(c) <= 700 else c[:700] + "..."})
@@ -680,22 +858,38 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False):
     # pedido de fazer algo em app: já começa com o modelo forte (raciocina melhor em vários passos)
     agente = False  # vira True só quando a IA usar uma ferramenta de tela (conversa normal fica rápida)
     pode_agente = bool(PEDE_APP.search(texto)) and not bloqueado
+    forte = bool(PEDE_ACAO.search(texto) or pode_agente) and not bloqueado
+    vazias = 0
     agente_falhou = False
     feitos = []        # (ferramenta, descrição, ok) desta tarefa
+    chamadas_ok = []   # (ferramenta, argumentos) que deram certo: viram exemplo se o pedido terminar bem
     app_da_tarefa = ""
     progresso["passo"] = "pensando"
     for passo in range(25):
         if passo >= 6 and not (agente or pode_agente):
             break
-        usar = modelo_agente() if (agente and not agente_falhou) else modelo()
+        usar = modelo_agente() if ((agente or forte) and not agente_falhou) else modelo()
         corpo = {"model": usar, "messages": msgs, "temperature": float(db.cfg("temperatura", "0.5") or 0.5),
                  "max_tokens": 1024}
         if usar_ferramentas:
             corpo["tools"] = ferramentas
             corpo["tool_choice"] = "auto"
         t_chamada = time.time()
+        # fala em fluxo só quando não há risco de ter falado algo errado antes da checagem (pedido de ação
+        # sem ferramenta ainda pode precisar de cobrança: aí espera a resposta inteira)
+        frases = Frases(ao_frase) if (ao_frase and (usou_ferramenta or not forte)) else None
         try:
-            if usar != modelo():
+            if frases:
+                try:
+                    r = _req_fluxo(corpo, frases, timeout=45 if usar != modelo() else 90)
+                    frases.fim()
+                except ErroIA as e:
+                    if frases.ditas:
+                        raise
+                    print(f"[ia] stream falhou ({str(e)[:60]}); sem stream")
+                    frases = None
+                    r = _chat(dict(corpo, model=modelo()))
+            elif usar != modelo():
                 try:
                     r = _req("/chat/completions", corpo, timeout=30)
                 except (ErroModelo, ErroRede) as e:
@@ -717,12 +911,22 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False):
         uso = r.get("usage") or {}
         print(f"[ia] {corpo['model'].split('/')[-1]}: {time.time() - t_chamada:.1f}s, "
               f"{uso.get('prompt_tokens', '?')} tokens de entrada, {len(chamadas)} ferramenta(s)")
+        if frases and frases.ditas:
+            _ultimo_pedido["falou_em_fluxo"] = True
         if not chamadas:
             resposta = (msg.get("content") or "").strip()
             # alguns modelos "pensam" em voz alta entre <think> e </think>
             if "</think>" in resposta:
                 resposta = resposta.split("</think>", 1)[1].strip()
-            resposta = resposta or "Feito."
+            if not resposta:
+                # resposta vazia NUNCA vira "Feito.": cobra o modelo (já no forte) e, se insistir, admite
+                if vazias < 2:
+                    print("[ia] resposta vazia: cobrando o modelo")
+                    vazias += 1
+                    forte = True
+                    msgs.append({"role": "user", "content": AVISO_VAZIA})
+                    continue
+                resposta = "Não consegui processar isso agora. Pode me pedir de novo, de outro jeito?"
             if not usou_ferramenta and not bloqueado and AFIRMA_ACAO.search(resposta):
                 if cobrancas < 2:
                     # o modelo disse que fez sem fazer: cobra e obriga a usar as ferramentas
@@ -736,6 +940,11 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False):
                             "Pode me pedir de novo?")
             progresso["passo"] = ""
             _guardar_rotina(texto, app_da_tarefa, feitos)
+            if chamadas_ok and cobrancas == 0 and vazias == 0 and not bloqueado:
+                try:
+                    _ultimo_pedido["exemplo_id"] = exemplos.guardar(texto, chamadas_ok, resposta)
+                except Exception as e:
+                    print(f"[ia] não guardei o exemplo: {e}")
             if bloqueado and resposta.startswith("[DESBLOQUEAR]"):
                 resposta = resposta.replace("[DESBLOQUEAR]", "", 1).strip() or "Desbloqueie que eu continuo."
                 _ultimo_pedido["precisa_desbloquear"] = True
@@ -759,6 +968,9 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False):
                 res = executar(nome, args)
             ok_passo = not (isinstance(res, dict) and res.get("ok") is False)
             feitos.append((nome, _descreve_passo(nome, args), ok_passo))
+            if ok_passo and nome not in ("ver_tela", "listar_tarefas", "ver_agenda", "panorama", "listar_transacoes",
+                                         "resumo_financeiro", "ver_memoria", "buscar_notas"):
+                chamadas_ok.append((nome, args))
             if nome == "abrir_app":
                 app_da_tarefa = (args or {}).get("nome", "") or app_da_tarefa
             elif nome == "mensagem" and not app_da_tarefa:

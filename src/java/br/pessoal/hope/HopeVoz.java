@@ -213,6 +213,73 @@ public class HopeVoz {
         });
     }
 
+    // ------------------------------------------------------------ fala em fluxo (resposta chegando aos pedaços)
+    private static boolean fluxoNeural = false;
+    private static int fluxoParte = 0;
+
+    /** Começa uma fala que vai receber as frases aos poucos (fluxoAdicionar) até fluxoTerminar. */
+    public static void fluxoIniciar(String voz, float velocidade, float tom) {
+        fluxoNeural = voz != null && voz.startsWith("supertonic:") && HopeTts.pronto();
+        if (fluxoNeural) {
+            int sid = 4;
+            try {
+                sid = Integer.parseInt(voz.substring("supertonic:".length()));
+            } catch (Throwable ignored) {
+            }
+            if (tts != null) main.post(() -> tts.stop());
+            HopeTts.fluxoIniciar(sid, velocidade, HopeTts.PASSOS_PRIMEIRO, HopeVoz::emitir);
+            return;
+        }
+        main.post(() -> {
+            fluxoParte = 0;
+            if (tts == null || !ttsPronto) return;
+            try {
+                boolean achou = false;
+                if (voz != null && !voz.isEmpty() && tts.getVoices() != null) {
+                    for (Voice v : tts.getVoices()) {
+                        if (v.getName().equals(voz)) {
+                            tts.setVoice(v);
+                            achou = true;
+                            break;
+                        }
+                    }
+                }
+                if (!achou) tts.setLanguage(new Locale("pt", "BR"));
+                tts.setSpeechRate(velocidade);
+                tts.setPitch(tom);
+                tts.stop();
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    public static void fluxoAdicionar(String texto) {
+        if (texto == null || texto.trim().isEmpty()) return;
+        if (fluxoNeural) {
+            HopeTts.fluxoAdicionar(texto);
+            return;
+        }
+        main.post(() -> {
+            if (tts == null || !ttsPronto) return;
+            tts.speak(texto, TextToSpeech.QUEUE_ADD, null, "parte_f" + contador + "_" + (fluxoParte++));
+        });
+    }
+
+    public static void fluxoTerminar() {
+        if (fluxoNeural) {
+            HopeTts.fluxoTerminar();
+            return;
+        }
+        main.post(() -> {
+            if (tts == null || !ttsPronto) {
+                emitir("fim_fala", "fim_sem_tts");
+                return;
+            }
+            contador++;
+            tts.playSilentUtterance(10, TextToSpeech.QUEUE_ADD, "fim_f" + contador);
+        });
+    }
+
     public static void calar() {
         HopeTts.parar();
         main.post(() -> {
