@@ -453,7 +453,7 @@ def ouvir(callback, ao_parcial=None):
                 if ao_parcial:
                     ao_parcial(texto)
             elif tipo == "fim_voz":
-                Clock.schedule_once(plano_b, 2.5)
+                Clock.schedule_once(plano_b, 4.0)
             elif tipo == "final":
                 terminar(texto.strip() or estado["parcial"].strip())
             elif tipo == "erro":

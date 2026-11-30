@@ -11,7 +11,7 @@ package.domain = br.pessoal
 source.dir = .
 source.include_exts = py,png,ttf,txt,json
 source.exclude_dirs = __pycache__,bin,.buildozer,java,libs,res,marca
-version = 1.1.0
+version = 1.1.1
 requirements = python3,kivy==2.3.1,filetype,pyjnius,android,certifi
 orientation = portrait
 fullscreen = 0

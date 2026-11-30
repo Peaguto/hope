@@ -108,6 +108,12 @@ public class HopeOverlay {
     private EditText entrada;
 
     private final Runnable planoB = this::enviarParcial;
+    /** Silêncio que encerra a sua fala: o reconhecedor do Google corta em ~1 s, então juntamos os pedaços. */
+    static final int SILENCIO_MS = 4000;
+    private String juntado = "";          // o que você já falou nesta vez (pedaços finalizados)
+    private long ultimaFala = 0;          // quando você falou por último
+    private int conversa = 0;             // muda a cada pergunta/interrupção: respostas antigas são ignoradas
+    private final Runnable enviarJuntado = this::enviarJuntado;
     private final Runnable autoFechar = this::fechar;
 
     private HopeOverlay(Context c, Runnable aoFechar) {
@@ -450,6 +456,8 @@ public class HopeOverlay {
 
     private void ouvir() {
         if (!ativo) return;
+        juntado = "";
+        main.removeCallbacks(enviarJuntado);
         main.removeCallbacks(autoFechar);
         main.removeCallbacks(planoB);
         parcial = "";
@@ -458,9 +466,44 @@ public class HopeOverlay {
         HopeVoz.ouvir();
     }
 
+    /** Religa o reconhecedor sem perder o que você já falou (ele cortou antes dos 4 s de silêncio). */
+    private void continuarOuvindo() {
+        if (!ativo || !"ouvindo".equals(estado)) return;
+        parcial = "";
+        HopeVoz.ouvir();
+    }
+
+    /** Passaram 4 s sem você falar: manda tudo o que foi juntado. */
+    private void enviarJuntado() {
+        if (!ativo || !"ouvindo".equals(estado)) return;
+        String t = (juntado + " " + parcial).trim();
+        if (t.isEmpty()) return;
+        long falta = SILENCIO_MS - (System.currentTimeMillis() - ultimaFala);
+        if (falta > 150) {  // você voltou a falar no meio: espera de novo
+            main.postDelayed(enviarJuntado, falta);
+            return;
+        }
+        juntado = "";
+        parcial = "";
+        HopeVoz.pararOuvir();
+        processar(t);
+    }
+
+    private void mostrarOuvido(String extra) {
+        String t = (juntado + " " + extra).trim();
+        if (eu != null) eu.setText(t);
+        if (legenda != null) {
+            legenda.setTextColor(SUB);
+            legenda.setText(t);
+        }
+    }
+
     private void tocouOrbe() {
         switch (estado) {
             case "falando":
+            case "pensando":
+                // interrompe: para de falar, ignora o resto da resposta que ainda vinha e escuta você
+                conversa++;
                 HopeVoz.calar();
                 ouvir();
                 break;
@@ -485,21 +528,26 @@ public class HopeOverlay {
                 } catch (Throwable ignored) {
                 }
                 break;
+            case "comecou":
+                if ("ouvindo".equals(estado)) {
+                    ultimaFala = System.currentTimeMillis();
+                    main.removeCallbacks(enviarJuntado);
+                }
+                break;
             case "parcial":
                 if ("ouvindo".equals(estado)) {
                     if (txt.trim().isEmpty()) break;  // parcial vazio não apaga a mensagem
                     parcial = txt;
-                    if (eu != null) eu.setText(txt);
-                    if (legenda != null) {
-                        legenda.setTextColor(SUB);
-                        legenda.setText(txt);
-                    }
+                    ultimaFala = System.currentTimeMillis();
+                    main.removeCallbacks(enviarJuntado);
+                    mostrarOuvido(txt);
                 }
                 break;
             case "fim_voz":
                 if ("ouvindo".equals(estado)) {
+                    ultimaFala = System.currentTimeMillis();
                     main.removeCallbacks(planoB);
-                    main.postDelayed(planoB, 2500);
+                    main.postDelayed(planoB, SILENCIO_MS + 500);
                 }
                 break;
             case "final":
@@ -507,15 +555,41 @@ public class HopeOverlay {
                 if ("ouvindo".equals(estado)) {
                     main.removeCallbacks(planoB);
                     String t = !txt.trim().isEmpty() ? txt.trim() : parcial.trim();
-                    if (!t.isEmpty()) processar(t);
-                    else silencio();
+                    if (!t.isEmpty()) {
+                        // guarda o pedaço e continua ouvindo: só envia depois de 4 s de silêncio
+                        juntado = (juntado + " " + t).trim();
+                        parcial = "";
+                        ultimaFala = System.currentTimeMillis();
+                        mostrarOuvido("");
+                        main.removeCallbacks(enviarJuntado);
+                        main.postDelayed(enviarJuntado, SILENCIO_MS);
+                        main.postDelayed(this::continuarOuvindo, 150);
+                    } else if (!juntado.isEmpty()) {
+                        main.removeCallbacks(enviarJuntado);
+                        main.postDelayed(enviarJuntado, 100);
+                    } else {
+                        silencio();
+                    }
                 }
                 break;
             case "erro":
                 if ("ouvindo".equals(estado)) {
                     main.removeCallbacks(planoB);
-                    if (("6".equals(txt) || "7".equals(txt)) && !parcial.trim().isEmpty()) enviarParcial();
-                    else if ("6".equals(txt) || "7".equals(txt)) silencio();
+                    boolean semFala = "6".equals(txt) || "7".equals(txt);
+                    if (semFala && !parcial.trim().isEmpty()) {
+                        juntado = (juntado + " " + parcial.trim()).trim();
+                        parcial = "";
+                    }
+                    if (semFala && !juntado.isEmpty()) {
+                        // ainda dentro dos 4 s: continua ouvindo; senão, envia
+                        if (System.currentTimeMillis() - ultimaFala < SILENCIO_MS - 300) {
+                            main.postDelayed(this::continuarOuvindo, 150);
+                            main.removeCallbacks(enviarJuntado);
+                            main.postDelayed(enviarJuntado, SILENCIO_MS - (System.currentTimeMillis() - ultimaFala));
+                        } else {
+                            enviarJuntado();
+                        }
+                    } else if (semFala) silencio();
                     else if ("8".equals(txt)) main.postDelayed(this::ouvir, 600);
                     else if (!"9".equals(txt) && tentativas++ < 1) main.postDelayed(this::ouvir, 600);
                     else {
@@ -544,9 +618,10 @@ public class HopeOverlay {
     }
 
     private void enviarParcial() {
-        if (ativo && "ouvindo".equals(estado) && !parcial.trim().isEmpty()) {
-            HopeVoz.pararOuvir();
-            processar(parcial.trim());
+        if (ativo && "ouvindo".equals(estado) && !(juntado + parcial).trim().isEmpty()) {
+            juntado = (juntado + " " + parcial).trim();
+            parcial = "";
+            enviarJuntado();
         }
     }
 
@@ -611,6 +686,7 @@ public class HopeOverlay {
         // fala em fluxo: cada frase que chega do cérebro já vai para a voz (as próximas são geradas enquanto ela fala)
         final boolean[] comecou = {false};
         final StringBuilder dito = new StringBuilder();
+        final int minha = ++conversa;
         new Thread(() -> {
             String txt;
             boolean erro = false;
@@ -618,7 +694,7 @@ public class HopeOverlay {
             long inicio = System.currentTimeMillis();
             try {
                 JSONObject r = Cerebro.conversarFluxo(ctx, t, trecho -> main.post(() -> {
-                    if (!ativo) return;
+                    if (!ativo || minha != conversa) return;
                     if (!comecou[0]) {
                         comecou[0] = true;
                         pronto[0] = true;
@@ -666,6 +742,7 @@ public class HopeOverlay {
             final String fTxt = txt, fChips = chips.toString().trim();
             final boolean fErro = erro;
             main.post(() -> {
+                if (minha != conversa) return;  // você interrompeu: ignora esta resposta
                 if (acoes != null) acoes.setText(fChips);
                 if (comecou[0]) {
                     // já está falando em fluxo: só mostra o texto final e avisa que não vem mais nada

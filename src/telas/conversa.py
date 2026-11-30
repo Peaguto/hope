@@ -183,7 +183,7 @@ class ModoConversa(ModalView):
         elif tipo == "fim_voz" and self.estado == "ouvindo":
             # você parou de falar: se o resultado final não chegar logo, envia o parcial
             Clock.unschedule(self._enviar_parcial)
-            Clock.schedule_once(self._enviar_parcial, 2.5)
+            Clock.schedule_once(self._enviar_parcial, 4.0)
         elif tipo == "final" and self.estado == "ouvindo":
             Clock.unschedule(self._enviar_parcial)
             texto_final = txt.strip() or self.parcial.strip()
