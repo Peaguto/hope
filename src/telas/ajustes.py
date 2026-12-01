@@ -1015,6 +1015,35 @@ class TelaAjustes(Tela):
             aviso(f"Não consegui salvar: {e}", 4)
 
     def importar(self):
+        if acoes.ANDROID:
+            # seletor de arquivos do Android: acha o backup em qualquer pasta (inclusive um feito por outra
+            # instalação da Hope, que o app não consegue listar direto)
+            import backup
+
+            def escolhido(uri):
+                if not uri:
+                    return
+                r = str(acoes._classe("HopeArquivo").copiar(acoes._ctx(), uri) or "")
+                if "|" not in r:
+                    Clock.schedule_once(lambda dt: aviso("Não consegui abrir esse arquivo.", 4))
+                    return
+                caminho = r.split("|", 1)[0]
+
+                def ui(dt):
+                    def fazer():
+                        try:
+                            db.importar(caminho)
+                            aviso("Backup importado " + em("✔"), 4)
+                            App.get_running_app().atualizar_telas()
+                        except Exception as e:
+                            aviso(f"Esse arquivo não é um backup da Hope ({e})", 5)
+                    confirmar("Importar substitui todos os dados atuais por esse backup. Continuar?", fazer,
+                              "Importar", True)
+                Clock.schedule_once(ui)
+            from jnius import autoclass
+            backup._documento(autoclass("android.content.Intent").ACTION_OPEN_DOCUMENT, backup.PEDIDO_ABRIR,
+                              escolhido, tipo="*/*")
+            return
         pasta = self._pasta_backup()
         arqs = sorted([f for f in os.listdir(pasta) if f.startswith("hope_backup_") and f.endswith(".json")], reverse=True)
         if not arqs:

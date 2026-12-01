@@ -30,7 +30,7 @@ def android():
     return acoes.ANDROID
 
 
-def _documento(acao, pedido, ao_fim, titulo=""):
+def _documento(acao, pedido, ao_fim, titulo="", tipo="application/octet-stream"):
     """Abre o seletor de arquivos do Android e chama ao_fim(uri) (ou ao_fim(None))."""
     from android import activity  # type: ignore
     from jnius import autoclass
@@ -48,7 +48,7 @@ def _documento(acao, pedido, ao_fim, titulo=""):
     activity.bind(on_activity_result=resultado)
     i = Intent(acao)
     i.addCategory(Intent.CATEGORY_OPENABLE)
-    i.setType("application/octet-stream")
+    i.setType(tipo)
     if titulo:
         i.putExtra(Intent.EXTRA_TITLE, titulo)
     _ctx().startActivityForResult(i, pedido)
