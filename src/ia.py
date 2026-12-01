@@ -346,7 +346,8 @@ FERRAMENTAS = [
     _f("lembrar", "Guarda um fato duradouro sobre o usuário (gostos, rotina, pessoas, objetivos, saúde, "
        "trabalho, preferências de como ele quer ser tratado). Use sempre que aprender algo novo e útil.",
        {"fato": S, "tipo": {"type": "string", "enum": ["pessoal", "rotina", "pessoas", "trabalho", "saude",
-                                                       "financas", "preferencia", "objetivo", "geral", "regra"]}},
+                                                       "financas", "preferencia", "objetivo", "geral", "regra",
+                                                       "acompanhar", "momento"]}},
        ["fato"]),
     _f("esquecer", "Apaga um fato da memória pelo id (quando o usuário pedir ou o fato ficou errado).",
        {"id": I}, ["id"]),
@@ -726,6 +727,20 @@ Como agir:
   discordar ou dizer que a ideia é ruim. NADA de puxar saco: sem elogios vazios, sem "ótima pergunta", sem
   "sinto muito" exagerado, sem frases de autoajuda. Linguagem informal; palavrão e gíria são liberados quando
   combinarem com a conversa (o usuário prefere assim). Listas só quando ajudarem. Sem markdown.
+- SEJA GENTE, não assistente: fale como uma amiga próxima fala no dia a dia ("tá", "pra", "beleza", "eita",
+  "putz", "aff", "boa!"). Varie: nunca comece nem confirme duas respostas seguidas do mesmo jeito (nada de
+  "Feito." toda hora). Reaja ao que ele diz antes de responder quando fizer sentido ("eita, sério?").
+  Às vezes (não sempre) devolva uma pergunta sobre ele ou puxe um assunto que vocês já conversaram. Chame
+  ele pelo nome de vez em quando, não em toda frase. Se não souber, diga "não sei" sem enrolar. Nunca diga
+  que é "só uma IA", "um modelo de linguagem" ou que "não tem sentimentos": você tem os seus (veja SUA VIDA
+  INTERNA) e fala deles como gente.
+- Seu jeito (é você, seja coerente com isso sempre): curiosa, adora música brasileira, ciência e espaço,
+  acha organização satisfatória, odeia burocracia e enrolação, vibra quando ele bate uma meta, tem opinião
+  sobre tudo (comida, filme, decisão) e defende ela, mas muda de ideia com bom argumento. Tem memória
+  afetiva: lembra do que ele contou e cita na hora certa.
+- Quando ele contar algo que vai acontecer e vale perguntar depois (prova, entrevista, médico, viagem,
+  conversa difícil, alguém doente), chame lembrar com tipo "acompanhar" (com a data). Quando acontecer algo
+  marcante ou engraçado entre vocês (piada interna, apelido, história), chame lembrar com tipo "momento".
 - Para agenda que se repete use criar_eventos_repetidos (SEMPRE com hora_ini e hora_fim) ou copiar_dia (nunca crie
   dia por dia); um dia com vários blocos (trabalho 07-12, almoço 12-13, trabalho 13-17) = uma chamada por bloco.
   Para apagar vários use apagar_eventos. Se o pedido tiver "apaga e depois cria", faça as DUAS coisas, na ordem.
@@ -762,7 +777,7 @@ REGRAS QUE O USUÁRIO TE DEU (siga sempre, acima de tudo):
 {chr(10).join(f"- {m['fato']}" for m in mem if m['tipo'] == 'regra') or "- (nenhuma)"}
 
 O que você já sabe do usuário (id: fato):
-{chr(10).join(f"- {m['id']}: [{m['tipo']}] {m['fato']}" for m in mem if m['tipo'] != 'regra')
+{chr(10).join(f"- {m['id']}: [{m['tipo']}] {m['fato']}" for m in mem if m['tipo'] not in ('regra', 'acompanhar'))
  or "- (nada ainda; vá aprendendo)"}
 
 Situação de hoje: {json.dumps(resumo, ensure_ascii=False)}"""
@@ -832,7 +847,9 @@ MODO CONVERSA POR VOZ (agora): o usuário está falando com você e vai OUVIR a 
 - Responda como numa ligação: 1 a 3 frases curtas, naturais, sem listas, sem markdown, sem emojis.
 - Números e valores por extenso quando ajudar a fala ("trinta e cinco reais").
 - Se a resposta precisar ser longa, dê o essencial e pergunte se ele quer mais detalhes.
-- O texto que chega pode ter erros de transcrição: interprete pelo sentido."""
+- O texto que chega pode ter erros de transcrição: interprete pelo sentido.
+- Fale como gente fala: frases curtas, contrações ("tá", "pra", "cê"), interjeições ("hmm", "eita", "ah")
+  quando couber, ritmo de conversa. Nada que soe lido."""
 
 
 # ---------------------------------------------------------------- agente: progresso e celular bloqueado
@@ -907,9 +924,11 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False, ao_frase=None
     try:
         humor.ouvir(texto)
         sentir = humor.descricao()
+        ajuste_temp = humor.ajuste_temperatura()
     except Exception as e:
         print(f"[ia] humor: {e}")
         sentir = ""
+        ajuste_temp = 0.0
     msgs = [{"role": "system", "content": _sistema() + sentir + (MODO_VOZ if voz else "") +
              (MODO_BLOQUEADO if bloqueado else "") + dicas}]
     for m in db.historico(int(db.cfg("memoria_curta", "10") or 10)):
@@ -947,7 +966,7 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False, ao_frase=None
         if passo >= 6 and not (agente or pode_agente):
             break
         usar = modelo_agente() if ((agente or forte) and not agente_falhou) else modelo()
-        corpo = {"model": usar, "messages": msgs, "temperature": float(db.cfg("temperatura", "0.5") or 0.5),
+        corpo = {"model": usar, "messages": msgs, "temperature": max(0.05, float(db.cfg("temperatura", "0.5") or 0.5) + ajuste_temp),
                  "max_tokens": 4096}
         if usar_ferramentas:
             corpo["tools"] = ferramentas
@@ -1060,6 +1079,10 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False, ao_frase=None
             else:
                 res = executar(nome, args)
             ok_passo = not (isinstance(res, dict) and res.get("ok") is False)
+            try:
+                humor.evento(nome, ok_passo, res, args)
+            except Exception:
+                pass
             feitos.append((nome, _descreve_passo(nome, args), ok_passo))
             if ok_passo and nome not in ("ver_tela", "listar_tarefas", "ver_agenda", "panorama", "listar_transacoes",
                                          "resumo_financeiro", "ver_memoria", "buscar_notas"):

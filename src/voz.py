@@ -164,6 +164,11 @@ def falar(texto, nome=None, velocidade=None, tom=None):
     n, v, t = config()
     nome = n if nome is None else nome
     velocidade = v if velocidade is None else velocidade
+    try:
+        import humor
+        velocidade = float(velocidade) * humor.fator_voz()
+    except Exception:
+        pass
     tom = t if tom is None else tom
     if ANDROID:
         HopeVoz.falar(texto, nome or "", float(velocidade), float(tom))

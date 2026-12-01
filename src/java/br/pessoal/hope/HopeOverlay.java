@@ -49,6 +49,17 @@ import java.util.regex.Pattern;
  */
 public class HopeOverlay {
     static final String PREFS = "hope_cfg";
+
+    /** Ritmo da fala conforme o humor da Hope (cansada/triste = mais devagar, alegre = mais rápida). */
+    static float fatorHumor(Context c) {
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                new FileInputStream(new File(c.getFilesDir(), "voz_humor"))))) {
+            float f = Float.parseFloat(r.readLine().trim());
+            return Math.max(0.85f, Math.min(1.1f, f));
+        } catch (Exception e) {
+            return 1f;
+        }
+    }
     static final int FUNDO = Color.parseColor("#1A1D24"), CARD2 = Color.parseColor("#232733"),
             TEXTO = Color.parseColor("#ECEEF2"), SUB = Color.parseColor("#9AA1AE"), PRI = Color.parseColor("#7C6CFF"),
             VERDE = Color.parseColor("#35C98A"), AMARELO = Color.parseColor("#FFC34D"),
@@ -715,7 +726,7 @@ public class HopeOverlay {
                         }
                         if (status != null) status.setText("");
                         definirEstado("falando");
-                        HopeVoz.fluxoIniciar(prefs.getString("voz", "supertonic:4"), prefs.getFloat("vel", 1f),
+                        HopeVoz.fluxoIniciar(prefs.getString("voz", "supertonic:4"), prefs.getFloat("vel", 1f) * fatorHumor(ctx),
                                 prefs.getFloat("tom", 1f));
                     }
                     dito.append(trecho).append(' ');
@@ -782,7 +793,7 @@ public class HopeOverlay {
             evento("fim_fala", "fim_vazio");
             return;
         }
-        HopeVoz.falar(txt, prefs.getString("voz", "supertonic:4"), prefs.getFloat("vel", 1f),
+        HopeVoz.falar(txt, prefs.getString("voz", "supertonic:4"), prefs.getFloat("vel", 1f) * fatorHumor(ctx),
                 prefs.getFloat("tom", 1f));
     }
 

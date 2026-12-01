@@ -19,7 +19,7 @@ import db
 DIAS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
 NOS_DIAS = ["às segundas", "às terças", "às quartas", "às quintas", "às sextas", "aos sábados", "aos domingos"]
 TIPOS = {"pessoal", "rotina", "pessoas", "trabalho", "saude", "financas", "preferencia", "objetivo", "geral",
-         "regra"}
+         "regra", "acompanhar", "momento"}
 _trava = threading.Lock()
 
 REVISAO = """Você revisa a conversa abaixo entre um usuário e a assistente Hope, para a Hope aprender com ele.
@@ -30,7 +30,10 @@ Extraia SÓ informações duradouras e úteis no futuro:
   escrita como instrução para a Hope ("Não chamar o usuário de senhor").
 Ignore o que é passageiro (o pedido do momento, valores de hoje, conversa fiada) e o que já está na memória.
 Se uma informação nova contradiz uma memória antiga, use "substitui" com o id dela.
-Responda SÓ com JSON: {"novos": [{"fato": "...", "tipo": "pessoal|rotina|pessoas|trabalho|saude|financas|preferencia|objetivo|geral|regra", "substitui": null}]}
+- algo que vai acontecer e vale a Hope perguntar depois como foi (prova, entrevista, médico, viagem, alguém doente)
+  -> tipo "acompanhar", com a data no texto ("Entrevista de emprego em 2026-12-03");
+- momentos marcantes ou engraçados entre o usuário e a Hope (piada interna, apelido, história) -> tipo "momento".
+Responda SÓ com JSON: {"novos": [{"fato": "...", "tipo": "pessoal|rotina|pessoas|trabalho|saude|financas|preferencia|objetivo|geral|regra|acompanhar|momento", "substitui": null}]}
 Sem nada novo: {"novos": []}"""
 
 

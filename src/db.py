@@ -98,9 +98,13 @@ def agora():
     return datetime.now().isoformat(timespec="seconds")
 
 
+PASTA = ""
+
+
 def abrir(pasta):
-    global _con
+    global _con, PASTA
     os.makedirs(pasta, exist_ok=True)
+    PASTA = pasta
     _con = sqlite3.connect(os.path.join(pasta, "hope.db"), check_same_thread=False)
     _con.row_factory = sqlite3.Row
     with _lock:
