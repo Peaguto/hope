@@ -7,3 +7,16 @@ src/bin/
 hope_backup_*.json
 src/libs/
 apk_*/
+
+# ferramentas locais do desenvolvedor (não fazem parte da Hope)
+.claude/
+
+# chaves de assinatura: ficam fora do repositório (no CI vêm dos Secrets)
+assinatura/
+*.keystore
+*.jks
+
+# dados e testes locais
+hope.db
+*.db
+.env

@@ -41,11 +41,33 @@ jobs:
           key: buildozer-${{ hashFiles('src/buildozer.spec') }}
           restore-keys: buildozer-
 
-      # sempre a mesma assinatura: sem isso cada build tem chave nova e o Android não instala por cima
-      - name: Assinatura fixa
+      # Assinatura: a chave fica nos Secrets do repositório (nunca no código).
+      #   HOPE_KEYSTORE_B64 = keystore em base64 · HOPE_KEYSTORE_PASS · HOPE_KEY_ALIAS · HOPE_KEY_PASS
+      # Sem os secrets (ex.: num fork), gera uma chave temporária: o APK funciona, mas não instala por cima
+      # de um APK assinado com outra chave.
+      - name: Chave de assinatura
+        env:
+          KS_B64: ${{ secrets.HOPE_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.HOPE_KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.HOPE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.HOPE_KEY_PASS }}
         run: |
           mkdir -p ~/.android
-          cp assinatura/debug.keystore ~/.android/debug.keystore
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > ~/hope.keystore
+            echo "KS_PASS=$KS_PASS" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=${KEY_ALIAS:-hope}" >> "$GITHUB_ENV"
+            echo "KEY_PASS=${KEY_PASS:-$KS_PASS}" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Sem HOPE_KEYSTORE_B64: usando uma chave temporária (não instala por cima de outra versão)."
+            SENHA=$(openssl rand -hex 16)
+            keytool -genkeypair -keystore ~/hope.keystore -storepass "$SENHA" -keypass "$SENHA" -alias hope \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Hope build" -noprompt
+            echo "::add-mask::$SENHA"
+            echo "KS_PASS=$SENHA" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=hope" >> "$GITHUB_ENV"
+            echo "KEY_PASS=$SENHA" >> "$GITHUB_ENV"
+          fi
 
       # voz neural (sherpa-onnx): baixa o AAR e tira as partes x86 (emulador), que só inchariam o APK
       - name: Biblioteca da voz neural
@@ -65,16 +87,15 @@ jobs:
         working-directory: src
         run: yes | buildozer android debug
 
-      # o Gradle do python-for-android nem sempre usa ~/.android/debug.keystore;
-      # assinar de novo garante a mesma chave em toda versão (instala por cima, sem perder dados)
-      - name: Assinar com a chave fixa
+      # assina com a chave acima: a mesma chave em toda versão instala por cima, sem perder dados
+      - name: Assinar
         working-directory: src
         run: |
           APKSIGNER=$(ls -d ~/.buildozer/android/platform/android-sdk/build-tools/*/ | sort -V | tail -1)apksigner
           for apk in bin/*.apk; do
-            "$APKSIGNER" sign --ks ../assinatura/debug.keystore --ks-pass pass:android \
-              --ks-key-alias androiddebugkey --key-pass pass:android "$apk"
-            "$APKSIGNER" verify --print-certs "$apk" | grep -E "DN|SHA-256"
+            "$APKSIGNER" sign --ks ~/hope.keystore --ks-pass env:KS_PASS \
+              --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASS "$apk"
+            "$APKSIGNER" verify --print-certs "$apk" | grep -E "SHA-256"
           done
 
       - uses: actions/upload-artifact@v4
