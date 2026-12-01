@@ -368,7 +368,7 @@ FERRAMENTAS = [
     _f("criar_eventos_repetidos", "Cria o MESMO compromisso em vários dias de uma vez (ex.: trabalho 07:00-12:00 de "
        "segunda a sexta até o fim do mês). dias: 'uteis', 'todos', 'fim_de_semana' ou lista 'seg,qua,sex'. Não "
        "duplica o que já existe.", {"titulo": S, "hora_ini": HORA, "hora_fim": HORA, "dias": S, "de": DATA,
-                                   "ate": DATA, "local": S}, ["titulo", "de", "ate"]),
+                                   "ate": DATA, "local": S}, ["titulo", "hora_ini", "hora_fim", "de", "ate"]),
     _f("copiar_dia", "Copia TODOS os compromissos de um dia (origem) para os dias do intervalo (ex.: repetir a "
        "agenda do dia 30 nos próximos dias úteis). Não duplica.", {"origem": DATA, "de": DATA, "ate": DATA,
                                                                   "dias": S}, ["origem", "de", "ate"]),
@@ -602,7 +602,9 @@ EXECUTORES = {
     "concluir_tarefa": lambda id, feita=True: {"ok": bool(db.concluir_tarefa(id, feita))},
     "editar_tarefa": lambda id, **a: (db.editar_tarefa(id, **a), {"ok": True})[1],
     "apagar_tarefa": lambda id: (db.apagar_tarefa(id), {"ok": True})[1],
-    "criar_evento": lambda **a: {"ok": True, "id": db.criar_evento(**a)},
+    "criar_evento": lambda **a: {"ok": True, "id": db.criar_evento(**dict(
+        a, hora_ini=__import__("comandos").hora_ok(a.get("hora_ini")) or a.get("hora_ini", ""),
+        hora_fim=__import__("comandos").hora_ok(a.get("hora_fim")) or a.get("hora_fim", "")))},
     "ver_agenda": lambda de, ate: db.eventos_entre(de, ate),
     "criar_eventos_repetidos": lambda **a: __import__("comandos").criar_eventos_repetidos(**a),
     "copiar_dia": lambda **a: __import__("comandos").copiar_dia(**a),
@@ -724,8 +726,10 @@ Como agir:
   discordar ou dizer que a ideia é ruim. NADA de puxar saco: sem elogios vazios, sem "ótima pergunta", sem
   "sinto muito" exagerado, sem frases de autoajuda. Linguagem informal; palavrão e gíria são liberados quando
   combinarem com a conversa (o usuário prefere assim). Listas só quando ajudarem. Sem markdown.
-- Para agenda que se repete use criar_eventos_repetidos ou copiar_dia (nunca crie dia por dia); para apagar vários
-  use apagar_eventos; para dívida use registrar_divida.
+- Para agenda que se repete use criar_eventos_repetidos (SEMPRE com hora_ini e hora_fim) ou copiar_dia (nunca crie
+  dia por dia); um dia com vários blocos (trabalho 07-12, almoço 12-13, trabalho 13-17) = uma chamada por bloco.
+  Para apagar vários use apagar_eventos. Se o pedido tiver "apaga e depois cria", faça as DUAS coisas, na ordem.
+  Para dívida use registrar_divida.
 - Quando o pedido for uma ação (criar, marcar, registrar, abrir, despertar...), USE AS FERRAMENTAS e depois confirme em uma frase.
 - Converta datas relativas ("amanhã", "sexta", "dia 5") para AAAA-MM-DD sozinha.
 - Se registrar_transacao voltar com "alertas", avise o usuário em uma frase.

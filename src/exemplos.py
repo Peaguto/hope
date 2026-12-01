@@ -75,7 +75,11 @@ def para_instrucoes(pedido):
     linhas = []
     for e in ex:
         try:
-            passos = "; ".join(f"{n}({json.dumps(a, ensure_ascii=False)[:160]})" for n, a in json.loads(e["passos"]))
+            lista = json.loads(e["passos"])
+            # exemplo ruim antigo: compromisso repetido sem horário não serve de modelo
+            if any(n == "criar_eventos_repetidos" and not (a or {}).get("hora_ini") for n, a in lista):
+                continue
+            passos = "; ".join(f"{n}({json.dumps(a, ensure_ascii=False)[:160]})" for n, a in lista)
         except ValueError:
             continue
         linhas.append(f"- \"{e['pedido'][:160]}\" -> {passos}")

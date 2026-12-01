@@ -306,7 +306,29 @@ def _existe(titulo, data, hora):
                       (titulo, data, hora or "")))
 
 
+def hora_ok(h):
+    """'7' | '7h' | '07:00' | '7:30' | 'meio-dia' | '13h30' -> 'HH:MM' (ou '' se não der para entender)."""
+    t = norm(str(h or "")).strip()
+    if not t:
+        return ""
+    if re.search(r"meio[- ]?dia", t):
+        return "12:00"
+    if re.search(r"meia[- ]?noite", t):
+        return "00:00"
+    m = re.search(r"(\d{1,2})\s*(?:[:h]\s*(\d{2}))?", t)
+    if not m:
+        return ""
+    hh, mm = int(m.group(1)), int(m.group(2) or 0)
+    if re.search(r"tarde|noite", t) and hh < 12:
+        hh += 12
+    return f"{hh:02d}:{mm:02d}" if hh < 24 and mm < 60 else ""
+
+
 def criar_eventos_repetidos(titulo, hora_ini="", hora_fim="", dias="uteis", de="", ate="", local=""):
+    hora_ini, hora_fim = hora_ok(hora_ini), hora_ok(hora_fim)
+    if not hora_ini:
+        return {"ok": False, "erro": "faltou o horário: passe hora_ini (e hora_fim) no formato HH:MM, ex. "
+                                     "hora_ini='07:00', hora_fim='12:00'. Esta ferramenta aceita horário, sim."}
     de = de or db.hoje()
     ate = ate or (date.fromisoformat(de) + timedelta(days=30)).isoformat()
     n = 0
