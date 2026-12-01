@@ -85,12 +85,20 @@ class HopeApp(App):
         Window.softinput_mode = "below_target"
         self.pasta = acoes.pasta_dados(self)
         db.abrir(self.pasta)
+        import erros
+        erros.instalar("app")
         import lembretes
         lembretes.iniciar(self.pasta)  # reagenda os lembretes a cada mudança na agenda
         import lugares
         lugares.iniciar(self.pasta)
         import backup
         backup.automatico()
+        # escuta offline (Whisper) é opcional: só baixa se você ligar em Ajustes
+        try:
+            if acoes.escuta_cfg()["ligado"] and acoes.escuta_estado()[0] == "ausente" and acoes.wifi():
+                acoes.escuta_baixar()
+        except Exception as e:
+            print(f"[main] escuta: {e}")
         import threading
         import aprender
         threading.Thread(target=aprender.atualizar_padroes, daemon=True).start()
@@ -135,9 +143,13 @@ class HopeApp(App):
                                     float(db.cfg("ei_hope_sens", "0.6") or 0.6))
         from kivy.clock import Clock
         Clock.schedule_interval(lambda dt: self.sincronizar_captura(), 15)
+        import trava
+        Clock.schedule_once(lambda dt: trava.checar(self), 0.5)
 
     def on_resume(self):
         self.sincronizar_captura()
+        import trava
+        trava.checar(self)
 
     def _intent(self, intent):
         """Chamado quando o "Ei Hope", o botão de assistente ou a notificação abrem a Hope."""
@@ -199,6 +211,8 @@ class HopeApp(App):
         return False
 
     def on_pause(self):
+        import trava
+        trava.marcar_saida()
         return True
 
 

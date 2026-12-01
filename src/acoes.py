@@ -50,7 +50,7 @@ if ANDROID:
             c = _CLASSES[nome] = autoclass("br.pessoal.hope." + nome)
         return c
 
-    for _n in ("HopeWakeService", "HopeOuvido", "HopeContatos", "HopeBloqueio", "HopeLugares", "HopeArquivo", "HopeWidget", "HopeBackup", "HopeContexto", "HopeLembretes", "HopeOlhos", "HopeLocal", "HopeTts",
+    for _n in ("HopeWakeService", "HopeOuvido", "HopeContatos", "HopeBloqueio", "HopeLugares", "HopeArquivo", "HopeWidget", "HopeBackup", "HopeEscuta", "HopeContexto", "HopeLembretes", "HopeOlhos", "HopeLocal", "HopeTts",
                "HopeVoz", "HopeOverlay", "Avisos"):
         try:
             _classe(_n)
@@ -264,6 +264,53 @@ def pedir_localizacao_sempre():
         return _ok("abra Permissões > Localização > Permitir o tempo todo")
     except Exception as e:
         return _erro(e)
+
+
+# ---------------------------------------------------------------- escuta própria (Whisper no celular)
+def escuta_estado():
+    """(estado, progresso, detalhe). estado: ausente | baixando | instalado | carregado | erro | pc."""
+    if not ANDROID:
+        return ("pc", 0, "A escuta com Whisper roda no celular.")
+    try:
+        e, p, d = (str(_classe("HopeEscuta").estado(_ctx())).split("|", 2) + ["", ""])[:3]
+        return (e, int(p or 0), d)
+    except Exception as ex:
+        return ("erro", 0, str(ex))
+
+
+def escuta_cfg(modelo=None, ligado=None, silencio_ms=None):
+    """Lê/grava: modelo ('small'|'turbo'), ligado (bool), silencio_ms (int)."""
+    padrao = {"modelo": "small", "ligado": False, "silencio_ms": 4000}
+    if not ANDROID:
+        return padrao
+    try:
+        p = _ctx().getSharedPreferences("hope_escuta", 0)
+        atual = {"modelo": str(p.getString("modelo", "small")), "ligado": bool(p.getBoolean("ligado", False)),
+                 "silencio_ms": int(p.getInt("silencio_ms", 4000))}
+        if modelo is not None or ligado is not None or silencio_ms is not None:
+            atual.update({k: v for k, v in (("modelo", modelo), ("ligado", ligado), ("silencio_ms", silencio_ms))
+                          if v is not None})
+            _classe("HopeEscuta").escolher(_ctx(), atual["modelo"], bool(atual["ligado"]),
+                                           int(atual["silencio_ms"]))
+        return atual
+    except Exception:
+        return padrao
+
+
+def escuta_baixar():
+    if ANDROID:
+        try:
+            _classe("HopeEscuta").baixar(_ctx())
+        except Exception:
+            pass
+
+
+def escuta_apagar():
+    if ANDROID:
+        try:
+            _classe("HopeEscuta").apagar(_ctx())
+        except Exception:
+            pass
 
 
 def contatos_liberados():

@@ -134,6 +134,7 @@ public class HopeOverlay {
             HopeTts.preparar(ctx);
         }
         new Thread(() -> Cerebro.preaquecer(ctx)).start();
+        HopeEscuta.preaquecer(ctx);
         final String inicial = textoInicial;
         textoInicial = null;
         if (inicial != null && !inicial.trim().isEmpty()) main.postDelayed(() -> processar(inicial), 700);
@@ -547,7 +548,12 @@ public class HopeOverlay {
                 if ("ouvindo".equals(estado)) {
                     ultimaFala = System.currentTimeMillis();
                     main.removeCallbacks(planoB);
-                    main.postDelayed(planoB, SILENCIO_MS + 500);
+                    if (HopeVoz.escutaPropria()) {
+                        // já esperou o silêncio; agora está transcrevendo
+                        if (status != null) status.setText("Entendendo...");
+                    } else {
+                        main.postDelayed(planoB, SILENCIO_MS + 500);
+                    }
                 }
                 break;
             case "final":
@@ -555,7 +561,11 @@ public class HopeOverlay {
                 if ("ouvindo".equals(estado)) {
                     main.removeCallbacks(planoB);
                     String t = !txt.trim().isEmpty() ? txt.trim() : parcial.trim();
-                    if (!t.isEmpty()) {
+                    if (!t.isEmpty() && HopeVoz.escutaPropria()) {
+                        // escuta própria: o "final" já vem depois dos 4 s de silêncio, com a frase inteira
+                        juntado = "";
+                        processar(t);
+                    } else if (!t.isEmpty()) {
                         // guarda o pedaço e continua ouvindo: só envia depois de 4 s de silêncio
                         juntado = (juntado + " " + t).trim();
                         parcial = "";

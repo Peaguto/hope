@@ -90,7 +90,40 @@ public class HopeVoz {
     }
 
     // ------------------------------------------------------------ ouvir
+    private static volatile boolean propria = false;
+    private static volatile boolean segmentada = false;   // Google em "sessão segmentada" (Android 13+)
+    private static final StringBuilder segmentos = new StringBuilder();
+
+    /** O "final" desta escuta já vem depois do silêncio completo (Whisper ou sessão segmentada do Google)? */
+    public static boolean escutaPropria() {
+        return propria || segmentada;
+    }
+
+    static int silencioMs() {
+        try {
+            return ctx.getSharedPreferences("hope_escuta", Context.MODE_PRIVATE).getInt("silencio_ms", 4000);
+        } catch (Throwable e) {
+            return 4000;
+        }
+    }
+
     public static void ouvir() {
+        // escuta própria (grava + detector de fala + Whisper): não corta você no meio
+        if (ctx != null && HopeEscuta.disponivel(ctx)) {
+            propria = true;
+            main.post(() -> {
+                if (sr != null) {
+                    try {
+                        sr.cancel();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            HopeEscuta.ouvir(ctx, HopeVoz::emitir);
+            return;
+        }
+        propria = false;
+        segmentada = false;
         main.post(() -> {
             try {
                 if (sr == null) {
@@ -108,8 +141,34 @@ public class HopeVoz {
                         @Override public void onBufferReceived(byte[] b) { }
                         @Override public void onEndOfSpeech() { emitir("fim_voz", ""); }
                         @Override public void onError(int erro) { emitir("erro", String.valueOf(erro)); }
-                        @Override public void onResults(Bundle b) { emitir("final", primeiro(b)); }
-                        @Override public void onPartialResults(Bundle b) { emitir("parcial", primeiro(b)); }
+                        @Override public void onResults(Bundle b) {
+                            // na sessão segmentada isto não é chamado: se veio, o reconhecedor não suporta o modo
+                            // e o pop-up volta a juntar os pedaços
+                            if (segmentada) {
+                                segmentada = false;
+                                android.util.Log.i("HopeVoz", "reconhecedor sem sessão segmentada: juntando pedaços");
+                            }
+                            emitir("final", primeiro(b));
+                        }
+                        @Override public void onPartialResults(Bundle b) {
+                            String p = primeiro(b);
+                            emitir("parcial", segmentada ? (segmentos + " " + p).trim() : p);
+                        }
+                        // sessão segmentada: cada pausa entrega um pedaço; só termina depois do silêncio longo
+                        @Override public void onSegmentResults(Bundle b) {
+                            String p = primeiro(b);
+                            if (!p.trim().isEmpty()) {
+                                if (segmentos.length() > 0) segmentos.append(' ');
+                                segmentos.append(p.trim());
+                                emitir("parcial", segmentos.toString());
+                            }
+                        }
+                        @Override public void onEndOfSegmentedSession() {
+                            String t = segmentos.toString().trim();
+                            segmentos.setLength(0);
+                            if (t.isEmpty()) emitir("erro", "7");
+                            else emitir("final", t);
+                        }
                         @Override public void onEvent(int t, Bundle b) { }
                     });
                 }
@@ -119,10 +178,18 @@ public class HopeVoz {
                 i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
                 i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
                 i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.getPackageName());
-                // pede 4 s de silêncio (alguns reconhecedores ignoram; o pop-up junta os pedaços de qualquer jeito)
-                i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000);
-                i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000);
+                // pede o silêncio escolhido (4 s); no Android 13+ usa a "sessão segmentada", que não encerra
+                // nas pausas: entrega os pedaços e só termina depois do silêncio longo
+                int sil = silencioMs();
+                i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, sil);
+                i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, sil);
                 i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 2000);
+                segmentos.setLength(0);
+                segmentada = android.os.Build.VERSION.SDK_INT >= 33;
+                if (segmentada) {
+                    i.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION,
+                            RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS);
+                }
                 sr.cancel();  // se ainda havia uma escuta aberta, encerra antes (evita "ocupado")
                 sr.startListening(i);
             } catch (Throwable e) {
@@ -138,6 +205,9 @@ public class HopeVoz {
     }
 
     public static void pararOuvir() {
+        if (propria) {
+            new Thread(HopeEscuta::parar).start();
+        }
         main.post(() -> {
             if (sr != null) {
                 try {

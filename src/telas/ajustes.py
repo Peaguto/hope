@@ -44,7 +44,8 @@ class TelaAjustes(Tela):
         self.sv, self.caixa = lista_rolavel(12)
         self.corpo.add_widget(self.sv)
         self.l_voz_neural = self.l_ei_estado = self.l_ei_msg = None
-        self.l_ctx = self.l_olhos = self.l_local = self.l_ei_ouvido = None
+        self.l_ctx = self.l_olhos = self.l_local = self.l_ei_ouvido = self.l_escuta = None
+        self._estado_escuta = None
         self.permissoes = []
         self._estado_voz = None
         self._estado_local = None
@@ -71,6 +72,12 @@ class TelaAjustes(Tela):
             if est != self._estado_local and not self._digitando():
                 self.atualizar()
                 return
+        if self.l_escuta is not None:
+            est = acoes.escuta_estado()[0]
+            self.l_escuta.text = self._texto_escuta()
+            if est != self._estado_escuta and not self._digitando():
+                self.atualizar()
+                return
         if self.l_ei_ouvido is not None:
             o = acoes.ei_hope_ouvido()
             self.l_ei_ouvido.text = ("Último: " + o) if o else ""
@@ -89,6 +96,15 @@ class TelaAjustes(Tela):
         return ("[color=#FF5D6C]Desligado.[/color] Toque em \"Ligar\", entre em \"Apps instalados\" (ou "
                 "\"Serviços baixados\") > Hope > ligar. Se o Android bloquear, vá em Configurações > Apps > Hope > "
                 "menu de 3 pontinhos > \"Permitir configurações restritas\" e tente de novo.")
+
+    def _texto_escuta(self):
+        est, prog, det = acoes.escuta_estado()
+        return {"pc": "A escuta com Whisper roda no celular.",
+                "ausente": "Whisper não baixado (opcional). Em uso: Google em sessão segmentada.",
+                "baixando": f"Baixando: {prog}% (pode usar o app normalmente)",
+                "instalado": "[color=#35C98A]Whisper baixado (ligue acima para usar)[/color]",
+                "carregado": "[color=#35C98A]Pronta e carregada[/color]",
+                "erro": f"[color=#FF5D6C]Problema: {det}[/color]"}.get(est, est)
 
     def _texto_local(self):
         est, prog, det = acoes.ia_local_estado()
@@ -269,6 +285,30 @@ class TelaAjustes(Tela):
                                "pri" if modo == "conversa" else "card2", alt=38, tam=12),
                            btn("Pop-up rápido", lambda: (db.set_cfg("ei_hope_modo", "rapido"), self.atualizar()),
                                "pri" if modo != "conversa" else "card2", alt=38, tam=12), altura=38))
+        c.add_widget(k)
+
+        # entender a sua voz (transcrição)
+        k = Card(padding=dp(16))
+        k.add_widget(texto(em("👂") + "  Entender a sua voz", 17, negrito=True))
+        k.add_widget(texto("A Hope usa o reconhecedor do Google em \"sessão segmentada\": ele não encerra nas "
+                           "pausas e só termina depois do silêncio que você escolher abaixo. Opcional: a escuta "
+                           "offline da Hope (Whisper), que funciona sem internet, mas erra mais e é mais lenta.",
+                           12, "sub"))
+        est_e = acoes.escuta_estado()[0]
+        self._estado_escuta = est_e
+        self.l_escuta = texto(self._texto_escuta(), 13)
+        k.add_widget(self.l_escuta)
+        ec = acoes.escuta_cfg()
+        k.add_widget(btn((em("✔") + "  " if ec["ligado"] else "") + "Usar a escuta offline (Whisper)",
+                         lambda: (acoes.escuta_cfg(ligado=not ec["ligado"]), self.atualizar()),
+                         "pri" if ec["ligado"] else "card2", alt=40, tam=13))
+        self._opcoes(k, "Qualidade", ec["modelo"], [("small", "Rápida (375 MB)"), ("turbo", "Máxima (1 GB, mais lenta)")],
+                     lambda v: (acoes.escuta_cfg(modelo=v), acoes.escuta_baixar()))
+        self._opcoes(k, "Silêncio para encerrar a sua fala", ec["silencio_ms"],
+                     [(3000, "3 s"), (4000, "4 s"), (5000, "5 s")], lambda v: acoes.escuta_cfg(silencio_ms=v))
+        if est_e in ("ausente", "erro") and ec["ligado"]:
+            k.add_widget(btn(em("⬇️") + "  Baixar o Whisper agora", lambda: (acoes.escuta_baixar(), self.atualizar()), "pri",
+                             alt=40, tam=13))
         c.add_widget(k)
 
         # Ei Hope
@@ -537,6 +577,8 @@ class TelaAjustes(Tela):
         k = Card(padding=dp(16))
         k.add_widget(texto(em("💾") + "  Seus dados", 17, negrito=True))
         k.add_widget(texto("Tudo fica salvo só neste aparelho.", 12, "sub"))
+        self._alterna(k, "Travar a Hope com a digital, rosto ou PIN do celular", "trava_app", "0",
+                      ao_mudar=lambda v: db.set_cfg("trava_ok_em", "0") if not v else None)
         import backup
         eb = backup.estado()
         k.add_widget(texto(em("🔐") + "  Backup automático e criptografado", 15, negrito=True))
@@ -560,6 +602,19 @@ class TelaAjustes(Tela):
         k.add_widget(btn("Restaurar de um backup criptografado", self.restaurar_backup, alt=38, tam=12))
         k.add_widget(texto("Cópia simples (sem senha, na pasta Download):", 12, "sub"))
         k.add_widget(linha(btn("Exportar backup", self.exportar), btn("Importar", self.importar)))
+        import erros
+        errs = erros.recentes(8)
+        k.add_widget(texto(em("🐞") + f"  Erros recentes ({len(errs)})", 15, negrito=True))
+        if not errs:
+            k.add_widget(texto("Nenhum erro registrado.", 12, "sub"))
+        for e in errs:
+            k.add_widget(Item(e["erro"] or "erro", f"{e['onde']} · {e['quando'][5:16].replace('T', ' ')}",
+                              cor=C["card2"], altura=52,
+                              ao_tocar=lambda e=e: formulario("Detalhe do erro", [
+                                  {"nome": "r", "rotulo": "Onde aconteceu (para me mostrar)", "tipo": "longo",
+                                   "valor": e["rastro"]}], lambda v: None)))
+        if errs:
+            k.add_widget(btn("Limpar a lista de erros", lambda: (erros.limpar(), self.atualizar()), alt=34, tam=12))
         k.add_widget(btn("Limpar conversa da Hope", lambda: confirmar("Limpar a conversa?", lambda: (db.limpar_chat(),
                                                                                                     aviso("Conversa limpa")))))
         c.add_widget(k)

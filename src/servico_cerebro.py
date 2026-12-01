@@ -97,6 +97,11 @@ class Atendente(socketserver.StreamRequestHandler):
                                 ao_frase)
                 res["fim"] = True
             except Exception as e:
+                try:
+                    import erros
+                    erros.registrar("cérebro", e)
+                except Exception:
+                    pass
                 res = {"ok": False, "resposta": "", "erro": f"Erro no cérebro: {e}", "acoes": []}
             ultimo_uso = time.time()
             return self._enviar(res)
@@ -114,6 +119,11 @@ class Servidor(socketserver.ThreadingTCPServer):
 def main():
     pasta = pasta_dados()
     db.abrir(pasta)
+    try:
+        import erros
+        erros.instalar("cérebro")
+    except Exception:
+        pass
     # carrega tudo AQUI, antes de abrir threads: se o servidor ou os lembretes importassem acoes/ia ao
     # mesmo tempo, uma das threads recebia o módulo pela metade ("acoes has no attribute tela_ler")
     try:

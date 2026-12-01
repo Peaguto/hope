@@ -746,6 +746,11 @@ def conversar(texto, ao_terminar, ao_acao=None, salvar=True, voz=False, bloquead
         except ErroIA as e:
             ao_terminar(None, str(e))
         except Exception as e:  # nunca derruba o app
+            try:
+                import erros
+                erros.registrar("conversa", e)
+            except Exception:
+                pass
             ao_terminar(None, f"Erro inesperado: {e}")
     threading.Thread(target=rodar, daemon=True).start()
 
