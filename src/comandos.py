@@ -337,9 +337,36 @@ def apagar_eventos(de, ate, titulo=""):
     evs = db.eventos_entre(de, ate)
     if titulo:
         evs = [e for e in evs if norm(titulo) in norm(e["titulo"])]
+    _lixeira("eventos", evs)
     for e in evs:
         db.apagar_evento(e["id"])
-    return {"ok": True, "apagados": len(evs)}
+    return {"ok": True, "apagados": len(evs), "aviso": "dá para desfazer com restaurar_apagados"}
+
+
+def _lixeira(tabela, linhas):
+    """Guarda o que foi apagado em massa (a última exclusão) para poder desfazer."""
+    import json
+    if linhas:
+        db.set_cfg("lixeira", json.dumps({"tabela": tabela, "linhas": linhas, "quando": db.agora()},
+                                         ensure_ascii=False, default=str))
+
+
+def restaurar_apagados():
+    import json
+    try:
+        lx = json.loads(db.cfg("lixeira", "") or "{}")
+    except ValueError:
+        lx = {}
+    if not lx.get("linhas"):
+        return {"ok": False, "erro": "não tem nada na lixeira para desfazer"}
+    n = 0
+    if lx["tabela"] == "eventos":
+        for e in lx["linhas"]:
+            if not _existe(e["titulo"], e["data"], e["hora_ini"]):
+                db.criar_evento(e["titulo"], e["data"], e["hora_ini"], e["hora_fim"], e["local"], e["notas"])
+                n += 1
+    db.set_cfg("lixeira", "")
+    return {"ok": True, "restaurados": n, "apagados_em": lx.get("quando")}
 
 
 def registrar_divida(valor, vencimento, descricao="Dívida", credor=""):

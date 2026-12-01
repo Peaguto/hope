@@ -72,6 +72,22 @@ def modelo_agente():
     return m
 
 
+_existentes_cache = {"quando": 0, "lista": set()}
+
+
+def _outro_forte(atual):
+    """Próximo modelo forte que existe na NVIDIA e não falhou há pouco."""
+    try:
+        if time.time() - _existentes_cache["quando"] > 3600:
+            _existentes_cache.update(quando=time.time(), lista=set(listar_modelos()))
+    except ErroIA:
+        return None
+    for m in PREFERIDOS_AGENTE:
+        if m != atual and m in _existentes_cache["lista"] and time.time() - _modelos_ruins.get(m, 0) > 1800:
+            return m
+    return None
+
+
 def escolher_agente(ao_fim=None, forcar=False):
     """Testa os modelos fortes com uma chamada de ferramenta e guarda o mais rápido que funcionou.
     Sem forcar: no máximo uma vez por dia e só 60 s depois de chamado (não disputa com a 1ª pergunta)."""
@@ -358,6 +374,8 @@ FERRAMENTAS = [
                                                                   "dias": S}, ["origem", "de", "ate"]),
     _f("apagar_eventos", "Apaga vários compromissos de um intervalo de datas (opcional: só os com esse título).",
        {"de": DATA, "ate": DATA, "titulo": S}, ["de", "ate"]),
+    _f("restaurar_apagados", "Desfaz a última exclusão em massa (compromissos/tarefas/lançamentos apagados de uma vez). "
+       "Use quando o usuário disser 'desfaz', 'volta o que você apagou'."),
     _f("registrar_divida", "Registra uma dívida/empréstimo a pagar numa data (vira conta a pagar). Use isto, não "
        "registrar_transacao, quando for dívida.", {"valor": N, "vencimento": DATA, "descricao": S, "credor": S},
        ["valor", "vencimento"]),
@@ -477,6 +495,53 @@ def _tocar(numero=0, texto="", confirmado=False, segurar=False):
     return r
 
 
+GRUPOS = {
+    "base": {"lembrar", "esquecer", "ver_memoria", "panorama"},
+    "agenda": {"criar_tarefa", "listar_tarefas", "concluir_tarefa", "editar_tarefa", "apagar_tarefa", "criar_evento",
+               "ver_agenda", "criar_eventos_repetidos", "copiar_dia", "apagar_eventos", "apagar_evento",
+               "restaurar_apagados", "salvar_lugar", "lembrete_lugar", "listar_lugares", "despertador", "timer"},
+    "financas": {"registrar_transacao", "resumo_financeiro", "listar_transacoes", "apagar_transacao",
+                 "marcar_conta_paga", "assinaturas", "capturas_recentes", "duplicados_financas", "desfazer_captura",
+                 "aprovar_captura", "definir_orcamento", "registrar_divida", "restaurar_apagados"},
+    "vida": {"listar_habitos", "criar_habito", "marcar_habito", "listar_metas", "criar_meta", "atualizar_meta",
+             "criar_nota", "buscar_notas", "registrar_diario", "registrar_saude", "historico_saude"},
+    "celular": {"despertador", "timer", "abrir_app", "listar_apps", "abrir_link", "pesquisar_web", "abrir_mapa",
+                "ligar", "mensagem", "buscar_contato", "compartilhar", "lanterna", "volume", "bateria", "abrir_config",
+                "midia"},
+    "tela": {"ver_tela", "tocar_tela", "escrever_tela", "rolar_tela", "botao_sistema", "abrir_app"},
+}
+PALAVRAS_GRUPO = {
+    "agenda": r"agend|compromiss|reuni|tarefa|lembr|hor[aá]rio|hora|amanh|hoje|semana|m[eê]s|dia \d|segunda|ter[cç]a|"
+              r"quarta|quinta|sexta|s[aá]bado|domingo|trabalh|almo[cç]o|evento|marc|despert|alarme|timer|lugar|chegar",
+    "financas": r"gast|pagu|receb|dinheiro|r\$|reais|real\b|conta|saldo|fatura|cart[aã]o|pix|d[ií]vida|empr[eé]st|"
+                r"or[cç]amento|assinatura|compra|duplic|financ|banco|parcel",
+    "vida": r"h[aá]bito|meta|nota|anota[cç]|di[aá]rio|humor|sa[uú]de|[aá]gua|sono|peso|treino|academia|livro",
+    "celular": r"abre|abra|abrir|liga|ligar|mensagem|whats|zap|contato|manda|envia|link|site|pesquis|mapa|"
+               r"lanterna|volume|bateria|m[uú]sica|toca|pausa|app|aplicativo|config",
+    "tela": r"tela|toca|toque|clica|clique|escreve|rola|volta|vendo|aberto",
+}
+
+
+def _grupos_do_pedido(texto, anteriores=()):
+    t = (texto or "").lower()
+    g = {"base"}
+    for nome, padrao in PALAVRAS_GRUPO.items():
+        if re.search(padrao, t):
+            g.add(nome)
+    if len(g) == 1:
+        # conversa sem assunto claro ("sim", "faz isso"): continua com o assunto anterior, ou o básico do dia a dia
+        g |= set(anteriores) or {"agenda", "financas"}
+    if "celular" in g:
+        g.add("tela")
+    return g
+
+
+def _ferramentas_para(grupos, bloqueado=False):
+    nomes = set().union(*(GRUPOS[x] for x in grupos if x in GRUPOS))
+    return [f for f in FERRAMENTAS if f["function"]["name"] in nomes
+            and not (bloqueado and f["function"]["name"] in FERRAMENTAS_TELA)]
+
+
 def _registrar(**a):
     """Registra e já devolve os alertas (orçamento estourando, gasto fora do padrão) para a Hope avisar."""
     tid = db.registrar_transacao(**a)
@@ -543,6 +608,7 @@ EXECUTORES = {
     "copiar_dia": lambda **a: __import__("comandos").copiar_dia(**a),
     "apagar_eventos": lambda **a: __import__("comandos").apagar_eventos(**a),
     "registrar_divida": lambda **a: __import__("comandos").registrar_divida(**a),
+    "restaurar_apagados": lambda: __import__("comandos").restaurar_apagados(),
     "apagar_evento": lambda id: (db.apagar_evento(id), {"ok": True})[1],
     "registrar_transacao": lambda **a: _registrar(**a),
     "assinaturas": lambda: __import__("dinheiro").assinaturas(),
@@ -612,7 +678,8 @@ ROTULOS = {"lembrar": "aprendi algo sobre você", "criar_tarefa": "tarefa criada
            "apagar_transacao": "transação apagada", "volume": "volume", "abrir_mapa": "mapa",
            "abrir_link": "link", "pesquisar_web": "pesquisa", "abrir_config": "configurações",
            "compartilhar": "compartilhar", "midia": "música", "criar_eventos_repetidos": "compromissos criados",
-           "copiar_dia": "agenda copiada", "apagar_eventos": "compromissos apagados", "registrar_divida": "dívida anotada", "salvar_lugar": "lugar salvo",
+           "copiar_dia": "agenda copiada", "apagar_eventos": "compromissos apagados",
+           "restaurar_apagados": "exclusão desfeita", "registrar_divida": "dívida anotada", "salvar_lugar": "lugar salvo",
            "lembrete_lugar": "lembrete por lugar", "tocar_tela": "toquei na tela", "escrever_tela": "escrevi na tela",
            "rolar_tela": "rolei a tela", "botao_sistema": "botão do sistema", "ver_tela": "li a tela"}
 
@@ -859,7 +926,9 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False, ao_frase=None
         db.salvar_msg("user", texto)
 
     usar_ferramentas = db.cfg("ferramentas", "1") != "0"
-    ferramentas = [f for f in FERRAMENTAS if not (bloqueado and f["function"]["name"] in FERRAMENTAS_TELA)]
+    grupos = _grupos_do_pedido(texto, _ultimo_pedido.get("grupos") or ())
+    _ultimo_pedido["grupos"] = grupos
+    ferramentas = _ferramentas_para(grupos, bloqueado)
     # pedido de fazer algo em app: já começa com o modelo forte (raciocina melhor em vários passos)
     agente = False  # vira True só quando a IA usar uma ferramenta de tela (conversa normal fica rápida)
     pode_agente = bool(PEDE_APP.search(texto)) and not bloqueado
@@ -875,7 +944,7 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False, ao_frase=None
             break
         usar = modelo_agente() if ((agente or forte) and not agente_falhou) else modelo()
         corpo = {"model": usar, "messages": msgs, "temperature": float(db.cfg("temperatura", "0.5") or 0.5),
-                 "max_tokens": 1024}
+                 "max_tokens": 4096}
         if usar_ferramentas:
             corpo["tools"] = ferramentas
             corpo["tool_choice"] = "auto"
@@ -896,13 +965,21 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False, ao_frase=None
                     r = _chat(dict(corpo, model=modelo()))
             elif usar != modelo():
                 try:
-                    r = _req("/chat/completions", corpo, timeout=30)
+                    r = _req("/chat/completions", corpo, timeout=40)
                 except (ErroModelo, ErroRede) as e:
-                    print(f"[ia] modelo de tarefas {usar} falhou ({str(e)[:80]}); usando o normal")
                     _modelos_ruins[usar] = time.time()
-                    agente_falhou = True
-                    corpo["model"] = modelo()
-                    r = _chat(corpo)
+                    outro = _outro_forte(usar)
+                    print(f"[ia] modelo de tarefas {usar} falhou ({str(e)[:60]}); tentando {outro or 'o normal'}")
+                    try:
+                        if not outro:
+                            raise e
+                        corpo["model"] = outro
+                        r = _req("/chat/completions", corpo, timeout=40)
+                        db.set_cfg("modelo_agente_auto", outro)
+                    except (ErroModelo, ErroRede):
+                        agente_falhou = True
+                        corpo["model"] = modelo()
+                        r = _chat(corpo)
             else:
                 r = _chat(corpo)
         except ErroIA as e:
@@ -912,6 +989,10 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False, ao_frase=None
                 continue
             raise
         msg = r["choices"][0]["message"]
+        if r["choices"][0].get("finish_reason") == "length" and not (msg.get("tool_calls") or []):
+            print("[ia] resposta cortada no limite (o modelo pensou demais)")
+            c = msg.get("content") or ""
+            msg["content"] = c.split("</think>", 1)[1] if "</think>" in c else ("" if "<think>" in c else c)
         chamadas = msg.get("tool_calls") or []
         uso = r.get("usage") or {}
         print(f"[ia] {corpo['model'].split('/')[-1]}: {time.time() - t_chamada:.1f}s, "
@@ -967,6 +1048,9 @@ def _conversar(texto, ao_acao, salvar, voz=False, bloqueado=False, ao_frase=None
             usou_ferramenta = True
             if nome in FERRAMENTAS_TELA:
                 agente = True  # mexeu em app: segue com o modelo forte e mais passos
+                if "tela" not in grupos:
+                    grupos |= {"tela", "celular"}
+                    ferramentas = _ferramentas_para(grupos, bloqueado)
             if bloqueado and nome in FERRAMENTAS_TELA:
                 res = {"ok": False, "erro": "celular bloqueado: responda com [DESBLOQUEAR]"}
             else:
