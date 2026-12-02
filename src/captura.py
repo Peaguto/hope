@@ -31,6 +31,21 @@ APPS = {
     "com.mercadopago.wallet": "Mercado Pago",
     "br.com.original.bank": "Original",
     "com.neon": "Neon",
+    "br.com.neon": "Neon",
+    "br.com.neoncart.neoncart": "Neon",
+    "br.com.bancopan.cartoes": "Banco Pan",
+    "br.com.bancopan.app": "Banco Pan",
+    "com.picpay.business": "PicPay Empresas",
+    "br.com.movilepay.banking.application": "iFood Pago",
+    "br.com.Inter.CDPro": "Inter",
+    "com.nu.production.empresas": "Nubank PJ",
+    "com.mercadopago.point": "Mercado Pago",
+    "br.com.stone": "Stone",
+    "com.infinitepay.app": "InfinitePay",
+    "br.com.agibank.mobile": "Agibank",
+    "com.bs2.app": "BS2",
+    "br.com.digio": "digio",
+    "com.samsung.android.spay": "Samsung Wallet",
     "com.pagseguro.pagbank": "PagBank",
     "br.com.uol.ps.myaccount": "PagBank",
     "com.btg.pactual.banking": "BTG",
@@ -41,12 +56,28 @@ APPS = {
 }
 
 VALOR = re.compile(r"R\$\s?(-?\d{1,3}(?:\.\d{3})*,\d{2}|\d+(?:,\d{2})?)")
-IGNORAR = re.compile(r"recusad|negad|n[ãa]o (?:foi )?(?:aprovad|autorizad|conclu[íi]d|realizad)|cancelad|"
-                     r"bloquead|fatura|limite dispon|limite de|vence|vencimento|boleto gerado|agendad|"
-                     r"cashback|oferta|promo|empr[ée]stimo|investi|rendeu|rendimento|c[óo]digo|senha|token",
-                     re.I)
+# não é movimentação, nunca (compra negada, código de segurança...)
+NEGADA = re.compile(r"recusad|negad|n[ãa]o (?:foi )?(?:aprovad|autorizad|conclu[íi]d|realizad|efetuad)|cancelad|"
+                    r"bloquead|c[óo]digo|senha|token|tentativa", re.I)
+# propaganda/lembrete: ignora, A MENOS que o aviso diga claramente que o dinheiro mexeu
+IGNORAR = re.compile(r"fatura|vence|vencimento|boleto gerado|agendad|cashback|oferta|promo|empr[ée]stimo|"
+                     r"investi|rendeu|rendimento|rende mais|saiba mais|aproveite|ganhe|cr[ée]dito pr[ée]-aprovado|"
+                     r"limite (?:extra|aumentou|maior)", re.I)
+# frase que só aparece quando o dinheiro mexeu de verdade (vale também para apps fora da lista)
+FORTE = re.compile(r"compra (?:no (?:d[ée]bito|cr[ée]dito) )?(?:de R\$ ?[\d.,]+ )?(?:foi )?aprovad|"
+                   r"compra aprovad|pix (?:recebido|enviado|realizado|efetuado|feito)|recebeu (?:um |uma )?(?:pix|"
+                   r"transfer|ted|doc|dep[óo]sito|R\$)|transfer[êe]ncia (?:recebida|enviada|realizada|efetuada)|"
+                   r"enviou (?:um )?pix|voc[êe] (?:pagou|enviou|transferiu|recebeu)|pagamento (?:realizado|efetuado|"
+                   r"aprovado|confirmado)|d[ée]bito (?:autom[áa]tico )?(?:realizado|efetuado)|caiu na (?:sua )?conta|"
+                   r"saque (?:realizado|efetuado)|te (?:enviou|mandou|pagou)|dep[óo]sito (?:recebido|realizado)|"
+                   r"estorno|reembolso", re.I)
+# trechos que atrapalham (limite/saldo disponível têm outro R$ que não é a compra; "toque para..." não é nome)
+RUIDO = re.compile(r"(?:(?:seu )?(?:limite|saldo) (?:dispon[íi]vel|atual)[^.!\n]*)|(?:toque|clique|abra|acesse) "
+                   r"(?:aqui |no app )?(?:para|pra)[^.!\n]*|saiba mais[^.!\n]*|ver detalhes[^.!\n]*", re.I)
 ENTRADA = re.compile(r"recebeu|recebid[oa]|caiu na (?:sua )?conta|cr[ée]dito em conta|dep[óo]sito recebido|"
-                     r"estorno|reembolso|devolu[çc][ãa]o", re.I)
+                     r"estorno|reembolso|devolu[çc][ãa]o|te (?:enviou|mandou|pagou|transferiu)|"
+                     r"enviou (?:um )?pix para voc[êe]|transferiu para voc[êe]|entrou na (?:sua )?conta|"
+                     r"chegou (?:um )?pix", re.I)
 PIX = re.compile(r"\bpix\b|transfer[êe]ncia", re.I)
 SAIDA = re.compile(r"compra|aprovad|pagamento|pagou|enviad[oa]|enviou|transferiu|d[ée]bito|saque|"
                    r"voc[êe] (?:fez|realizou)|realizad[oa]", re.I)
@@ -94,15 +125,32 @@ def _limpa_nome(s):
     return s[:60]
 
 
-RUIM = re.compile(r"cart[ãa]o|final \d|conta|aprovad|compra|seu |sua |valor|pix|transfer|voc[êe]", re.I)
+RUIM = re.compile(r"cart[ãa]o|final \d|conta|aprovad|compra|seu |sua |valor|pix|transfer|voc[êe]|"
+                  r"visualizar|pagamento|detalhes|toque|clique|app\b|aplicativo|banco", re.I)
+# "Fulano enviou um Pix para você" / "Fulano te enviou R$ 50" / "Pix recebido de Fulano"
+REMETENTE = [re.compile(r"^\s*(.+?)\s+(?:te\s+)?(?:enviou|mandou|transferiu|pagou)\b", re.I),
+             re.compile(r"(?:pix|transfer[êe]ncia|ted|dep[óo]sito)\s+(?:recebid[oa]\s+)?(?:de|do|da)\s+(?!R\$)"
+                        r"(.+?)(?=\s+(?:no valor|de R\$|foi|caiu|às|as \d|em \d)|[.,!;:]|$)", re.I),
+             re.compile(r"R\$\s?[\d.,]+\s+(?:de|do|da)\s+(.+?)(?=\s+(?:caiu|foi|às|as \d|em \d|na sua)|[.,!;:]|$)",
+                        re.I)]
 
 
-def _estabelecimento(titulo, texto, eh_carteira):
+def _estabelecimento(titulo, texto, eh_carteira, entrada=False):
     # Carteira do Google: título = estabelecimento; texto = "R$ 35,00 com Nubank •••• 1234"
     if eh_carteira and titulo and not VALOR.search(titulo):
         return _limpa_nome(titulo)
+    titulo, texto = RUIDO.sub(" ", titulo or ""), RUIDO.sub(" ", texto or "")
+    if entrada:
+        for rx in REMETENTE:
+            for parte in (titulo, texto):
+                m = rx.search(parte)
+                if m:
+                    nome = _limpa_nome(m.group(1))
+                    if nome and len(nome) > 1 and not VALOR.search(nome) and not RUIM.search(nome):
+                        return nome
     t = texto if VALOR.search(texto) else f"{titulo} {texto}"
-    fim = r"(?=\s+(?:para o|pra o|no cart|com o|com cart|com final|foi|às|as \d|via|no valor|em \d)|[.,!;]|$)"
+    fim = (r"(?=\s+(?:para o|pra o|no cart|com o|com cart|com final|com seu|com sua|com saldo|usando|"
+           r"foi|às|as \d|via|no valor|em \d|aprovad|realizad|efetuad|confirmad)|[.,!;]|$)")
     for padrao in [r"\bem\s+(?!\d)(.+?)" + fim,
                    r"\b(?:para|pra)\s+(.+?)" + fim,
                    r"\bde\s+(?!R\$)(.+?)" + fim,
@@ -118,8 +166,10 @@ def interpretar(pacote, titulo, texto):
     """Devolve dict da transação ou None se o aviso não for uma movimentação."""
     titulo, texto = (titulo or "").strip(), (texto or "").strip()
     tudo = f"{titulo} {texto}"
-    m = VALOR.search(tudo)
-    if not m or IGNORAR.search(tudo):
+    if NEGADA.search(tudo) or (IGNORAR.search(tudo) and not FORTE.search(tudo)):
+        return None
+    m = VALOR.search(RUIDO.sub(" ", tudo))  # o valor da compra, não o do limite/saldo disponível
+    if not m:
         return None
     valor = abs(_num(m.group(1)))
     if valor <= 0:
@@ -132,7 +182,7 @@ def interpretar(pacote, titulo, texto):
         tipo = "saida"
     else:
         return None
-    nome = _estabelecimento(titulo, texto, eh_carteira)
+    nome = _estabelecimento(titulo, texto, eh_carteira, tipo == "entrada")
     if tipo == "entrada":
         cat = "Outros"
         desc = ("Pix de " if pix else "Recebido de ") + nome if nome else ("Pix recebido" if pix else "Recebido")
@@ -158,7 +208,9 @@ def receber(pacote, titulo, texto, quando=None):
     if not ativa():
         return None
     if pacote and pacote not in APPS and db.cfg("captura_todos", "0") != "1":
-        return None
+        # app que não está na lista (banco novo, carteira digital): só aceita se o aviso for claramente dinheiro
+        if pacote in MENSAGENS or not FORTE.search(f"{titulo} {texto}"):
+            return None
     t = interpretar(pacote, titulo, texto)
     if not t:
         return None
@@ -171,10 +223,15 @@ def receber(pacote, titulo, texto, quando=None):
         return None
     status = "registrado" if modo() == "auto" else "pendente"
     # a mesma compra avisada por dois apps (Carteira do Google + banco): é uma só
+    tid = None
     if duplicada(pacote, t, quando):
         status = "duplicado"
-    tid = None
-    if status == "registrado":
+    elif status == "registrado":
+        manual = _manual_igual(t, quando)
+        if manual:
+            # você já tinha anotado na mão (ou pediu pra Hope): liga o aviso a esse lançamento
+            status, tid = "duplicado", manual["id"]
+    if status == "registrado" and tid is None:
         tid = db.registrar_transacao(t["tipo"], t["valor"], t["categoria"], t["descricao"], t["data"])
     cid = db._x("INSERT INTO capturas (hash,quando,pacote,titulo,texto,tipo,valor,categoria,descricao,meio,status,"
                 "transacao_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -212,6 +269,35 @@ def duplicada(pacote, t, quando):
     return None
 
 
+MENSAGENS = {"com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger", "com.instagram.android",
+             "com.facebook.orca", "com.google.android.apps.messaging", "com.android.mms", "com.google.android.gm",
+             "com.microsoft.office.outlook", "com.discord", "com.zhiliaoapp.musically", "com.twitter.android",
+             "com.snapchat.android", "br.pessoal.hope"}
+
+
+def _manual_igual(t, quando):
+    """Lançamento feito na mão (sem aviso de banco ligado) com o mesmo tipo e valor, de ontem para cá."""
+    ini = (quando.date() - timedelta(days=1)).isoformat()
+    r = db._q("SELECT * FROM transacoes WHERE tipo=? AND abs(valor-?)<0.01 AND data BETWEEN ? AND ? AND pago=1 "
+              "AND id NOT IN (SELECT transacao_id FROM capturas WHERE transacao_id IS NOT NULL) "
+              "ORDER BY id DESC LIMIT 1", (t["tipo"], t["valor"], ini, quando.date().isoformat()))
+    return r[0] if r else None
+
+
+def ja_capturada(tipo, valor, horas=24):
+    """O banco já avisou esse valor e a Hope já anotou? (para não lançar de novo quando você pede)"""
+    try:
+        valor = abs(float(valor))
+    except (TypeError, ValueError):
+        return None
+    tipo = "entrada" if str(tipo).lower().startswith("e") else "saida"
+    ini = (datetime.now() - timedelta(hours=horas)).isoformat(timespec="seconds")
+    r = db._q("SELECT c.* FROM capturas c JOIN transacoes t ON t.id=c.transacao_id WHERE c.tipo=? "
+              "AND abs(c.valor-?)<0.01 AND c.quando>=? AND c.status='registrado' ORDER BY c.quando DESC LIMIT 1",
+              (tipo, valor, ini))
+    return r[0] if r else None
+
+
 def duplicados_existentes(dias=30):
     """Pares que já entraram em dobro (de antes desta checagem): mesmo valor e tipo, apps diferentes, até 3 h."""
     ini = (datetime.now() - timedelta(days=dias)).isoformat(timespec="seconds")
@@ -237,7 +323,8 @@ def duplicados_existentes(dias=30):
 def escrever_pacotes(pasta):
     """Diz ao leitor nativo quais apps observar (só bancos/Carteira; '*' = todos)."""
     import os
-    lista = ["*"] if db.cfg("captura_todos", "0") == "1" else sorted(APPS)
+    # "?" = também aceitar avisos com R$ de apps fora da lista (o Python decide se é dinheiro de verdade)
+    lista = ["*"] if db.cfg("captura_todos", "0") == "1" else sorted(APPS) + ["?"]
     if not ativa():
         lista = ["nenhum"]
     caminho = os.path.join(pasta, ARQ_PACOTES)

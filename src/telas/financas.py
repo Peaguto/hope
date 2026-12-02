@@ -83,7 +83,11 @@ class TelaFinancas(Tela):
         k.add_widget(texto(dinheiro(r["saldo_mes"]), 30, negrito=True))
         k.add_widget(linha(texto(f"[color=#B9FFE0]{em('⬆')} {dinheiro(r['entradas'])}[/color]", 14),
                            texto(f"[color=#FFD0D5]{em('⬇')} {dinheiro(r['saidas'])}[/color]", 14, alinh="right"), altura=22))
-        k.add_widget(texto(f"Saldo geral: {dinheiro(r['saldo_total'])}", 12, [1, 1, 1, 0.7]))
+        if r.get("saldo_conta") is not None:
+            k.add_widget(texto(f"Saldo em conta: {dinheiro(r['saldo_conta'])}", 13, [1, 1, 1, 0.85]))
+        else:
+            k.add_widget(texto(f"Saldo geral: {dinheiro(r['saldo_total'])}  ·  diga à Hope quanto tem na conta",
+                               12, [1, 1, 1, 0.7]))
         c.add_widget(k)
         c.add_widget(btn(em("✨") + "  Analisar meu mês com a Hope", self.analisar, "card"))
         c.add_widget(btn(em("📄") + "  Conferir a fatura do cartão (PDF ou foto)", self.conferir_fatura, "card"))

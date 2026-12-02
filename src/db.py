@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 from datetime import date, datetime, timedelta
 
 _lock = threading.RLock()
@@ -295,11 +296,45 @@ CATEGORIAS_ENTRADA = ["Salário", "Freela", "Vendas", "Investimentos", "Presente
 CAMPOS_TRANS = {"tipo", "valor", "categoria", "descricao", "data", "pago", "conta"}
 
 
+_ultima_trans = {"chave": None, "id": None, "t": 0.0}
+
+
 def registrar_transacao(tipo, valor, categoria="Outros", descricao="", data="", pago=True, conta="Principal"):
     tipo = "entrada" if str(tipo).lower().startswith("e") else "saida"
+    # o mesmo lançamento pedido 2 vezes seguidas (pedido repetido, toque duplo) vira um só
+    chave = (tipo, round(abs(float(valor)), 2), (descricao or "").strip().lower(), data or hoje(), bool(pago))
+    if _ultima_trans["chave"] == chave and time.time() - _ultima_trans["t"] < 180:
+        return _ultima_trans["id"]
+    tid = _registrar_transacao(tipo, valor, categoria, descricao, data, pago, conta)
+    _ultima_trans.update(chave=chave, id=tid, t=time.time())
+    return tid
+
+
+def _registrar_transacao(tipo, valor, categoria, descricao, data, pago, conta):
     return _x("INSERT INTO transacoes (tipo,valor,categoria,descricao,data,pago,conta) VALUES (?,?,?,?,?,?,?)",
               (tipo, abs(float(valor)), categoria or "Outros", descricao or "", data or hoje(),
                1 if pago else 0, conta or "Principal"))
+
+
+def definir_saldo(valor):
+    """O usuário disse quanto tem na conta agora: vira o ponto de partida do saldo em conta."""
+    ult = _q("SELECT COALESCE(MAX(id),0) m FROM transacoes")[0]["m"]
+    set_cfg("saldo_base", json.dumps({"valor": float(valor), "apos_id": ult, "quando": agora()}))
+    return saldo_conta()
+
+
+def saldo_conta():
+    """Saldo em conta estimado: o último saldo que você informou + tudo que entrou/saiu (pago) depois. None se
+    você nunca informou o saldo."""
+    try:
+        b = json.loads(cfg("saldo_base", "") or "null")
+    except ValueError:
+        b = None
+    if not b:
+        return None
+    mov = _q("SELECT COALESCE(SUM(CASE WHEN tipo='entrada' THEN valor ELSE -valor END),0) s FROM transacoes "
+             "WHERE pago=1 AND id>? AND data<=?", (b["apos_id"], hoje()))[0]["s"]
+    return round(b["valor"] + mov, 2)
 
 
 def editar_transacao(id_, **campos):
@@ -332,7 +367,7 @@ def resumo_mes(ano=None, mes=None):
     saldo_total = _q("SELECT COALESCE(SUM(CASE WHEN tipo='entrada' THEN valor ELSE -valor END),0) s "
                      "FROM transacoes WHERE pago=1")[0]["s"]
     return {"ano": ano, "mes": mes, "entradas": entradas, "saidas": saidas,
-            "saldo_mes": entradas - saidas, "saldo_total": saldo_total,
+            "saldo_mes": entradas - saidas, "saldo_total": saldo_total, "saldo_conta": saldo_conta(),
             "a_pagar": a_pagar, "total_a_pagar": sum(t["valor"] for t in a_pagar),
             "por_categoria": dict(sorted(por_cat.items(), key=lambda x: -x[1])),
             "orcamentos": orc}

@@ -387,6 +387,8 @@ FERRAMENTAS = [
         "categoria": {"type": "string", "description": "Saídas: " + ", ".join(db.CATEGORIAS_SAIDA) +
                       ". Entradas: " + ", ".join(db.CATEGORIAS_ENTRADA)},
         "descricao": S, "data": DATA, "pago": B}, ["tipo", "valor"]),
+    _f("definir_saldo", "Quando o usuário disser quanto tem na conta agora ('tenho 56 na conta', 'meu saldo é "
+       "200'). Ajusta o saldo em conta. NUNCA crie entrada/saída para isso.", {"valor": N}, ["valor"]),
     _f("resumo_financeiro", "Entradas, saídas, saldo, gastos por categoria, orçamentos e contas a pagar do mês.",
        {"ano": I, "mes": I}),
     _f("listar_transacoes", "Lista as transações de um mês.", {"ano": I, "mes": I}),
@@ -503,7 +505,7 @@ GRUPOS = {
                "restaurar_apagados", "salvar_lugar", "lembrete_lugar", "listar_lugares", "despertador", "timer"},
     "financas": {"registrar_transacao", "resumo_financeiro", "listar_transacoes", "apagar_transacao",
                  "marcar_conta_paga", "assinaturas", "capturas_recentes", "duplicados_financas", "desfazer_captura",
-                 "aprovar_captura", "definir_orcamento", "registrar_divida", "restaurar_apagados"},
+                 "aprovar_captura", "definir_orcamento", "registrar_divida", "restaurar_apagados", "definir_saldo"},
     "vida": {"listar_habitos", "criar_habito", "marcar_habito", "listar_metas", "criar_meta", "atualizar_meta",
              "criar_nota", "buscar_notas", "registrar_diario", "registrar_saude", "historico_saude"},
     "celular": {"despertador", "timer", "abrir_app", "listar_apps", "abrir_link", "pesquisar_web", "abrir_mapa",
@@ -545,6 +547,13 @@ def _ferramentas_para(grupos, bloqueado=False):
 
 def _registrar(**a):
     """Registra e já devolve os alertas (orçamento estourando, gasto fora do padrão) para a Hope avisar."""
+    if a.get("pago", True) is not False:
+        ja = captura.ja_capturada(a.get("tipo", "saida"), a.get("valor"))
+        if ja:
+            # o banco já avisou e a Hope já anotou: não lança de novo
+            return {"ok": True, "id": ja["transacao_id"], "ja_existia": True,
+                    "aviso": f"já estava anotado pelo aviso do banco ({ja['descricao']}, {ja['quando'][11:16]}); "
+                             "não lancei de novo"}
     tid = db.registrar_transacao(**a)
     r = {"ok": True, "id": tid}
     try:
@@ -614,6 +623,7 @@ EXECUTORES = {
     "restaurar_apagados": lambda: __import__("comandos").restaurar_apagados(),
     "apagar_evento": lambda id: (db.apagar_evento(id), {"ok": True})[1],
     "registrar_transacao": lambda **a: _registrar(**a),
+    "definir_saldo": lambda valor: {"ok": True, "saldo_em_conta": db.definir_saldo(valor)},
     "assinaturas": lambda: __import__("dinheiro").assinaturas(),
     "resumo_financeiro": lambda ano=None, mes=None: db.resumo_mes(ano, mes),
     "listar_transacoes": lambda ano=None, mes=None: db.transacoes_mes(
@@ -711,6 +721,7 @@ def _sistema():
         "agenda_hoje": [f"#{e['id']} {e['hora_ini']} {e['titulo']}".strip() for e in pan["eventos_hoje"]],
         "habitos": [f"{h['nome']}: {'feito' if h['feito_hoje'] else 'falta'} (seq {h['sequencia']})" for h in pan["habitos"]],
         "financas_mes": {k: round(v, 2) for k, v in pan["financas"].items()},
+        "saldo_em_conta": db.saldo_conta(),
         "metas": [f"#{m['id']} {m['titulo']} {m['atual']:g}/{m['alvo']:g}{m['unidade']}" for m in pan["metas"]],
         "agua_hoje_ml": pan["saude"]["agua_ml"],
         "capturas_pendentes": len(captura.pendentes()),
@@ -751,6 +762,9 @@ Como agir:
 - Finanças: a mesma compra pode chegar 2 vezes (Carteira do Google + banco). Se o usuário falar de duplicado, use
   duplicados_financas e desfaça a repetida.
 - Gasto citado de passagem ("gastei 30 no almoço") = registrar_transacao saida, categoria certa.
+- Saldo: "tenho X na conta" / "meu saldo é X" = definir_saldo (nunca entrada/saída). Perguntou o saldo: use
+  saldo_em_conta (se for null, diga que ele ainda não te contou quanto tem e pergunte).
+- Se registrar_transacao voltar ja_existia, diga que o banco já tinha avisado e que não lançou em dobro.
 - Quando o usuário te CORRIGIR ("não faz assim", "já falei que..."), chame lembrar com tipo "regra",
   escrito como instrução para você, e siga dali em diante.
 - APRENDA: quando o usuário contar algo duradouro sobre ele (gosto, rotina, pessoa, objetivo, saúde,

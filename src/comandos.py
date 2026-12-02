@@ -175,6 +175,11 @@ def tentar(texto, hoje=None):
         if re.search(r"\b(divida|parcel|emprest)", norm(desc)):
             return None
         cat = categoria_falada(desc) if desc else "Outros"
+        import captura
+        ja = captura.ja_capturada("saida", v)
+        if ja:
+            return (f"Esse de {_brl(v)} eu já tinha anotado pelo aviso do banco ({ja['descricao']}). "
+                    "Não lancei de novo.", "já estava anotado")
         db.registrar_transacao("saida", v, cat, _titulo(desc) or "Gasto")
         return f"Anotei o gasto de {_brl(v)}" + (f" em {_titulo(desc)}" if desc else "") + f", na categoria {cat}.", \
             "transação registrada"
